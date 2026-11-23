@@ -308,6 +308,7 @@ def test_targets_keeps_every_form(rig):
         "id", "enabled", "goal_hours", "min_session_hours", "prior_hours", "priority", "exposure_s", "lp_filter",
         "camera",  # single frames only; a framed target has no camera choice
         "panels_ra", "panels_dec", "panel_overlap",  # anything not framed can be a mosaic
+        "rgb_stars_shown", "rgb_stars", "star_frames", "star_exposure_s",  # not framed either
     }
     assert _form(html, "/1/targets/remove")["fields"]["id"]["value"] == target.id
     assert set(_form(html, "/1/targets/import")["fields"]) == {"source", "goal_hours"}
@@ -640,3 +641,17 @@ def test_shading_skips_the_far_side_of_the_sky():
     paint = script[script.index("function paintShade") : script.index("function drawShade")]
     assert "const place = (point) => (facing(point) ?" in paint
     assert 'aladin.getProjectionName() === "SIN"' in paint
+
+
+def test_targets_shows_rgb_stars_and_offers_a_framed_copy(rig):
+    single = _add(rig)
+    queue_web._queue().update(single.id, rgb_stars=True)
+    framed = _add(rig, name="Veil", mosaic_scale="1.7", mosaic_angle="10")
+    html = _get(rig, "/1/targets")
+    assert "RGB stars (30 × 10 s) will be taken first, the next time it runs." in html
+    framed_form = html[html.index(f'id="target-{framed.id}"'):html.index("</form>", html.index(f'id="target-{framed.id}"'))]
+    assert 'name="rgb_stars"' not in framed_form
+    assert 'formaction="/1/targets/stars-copy"' in framed_form
+    assert rig.client.simulate_post("/1/targets/stars-copy", headers=FORM, body=f"id={framed.id}").status_code == 302
+    html = _get(rig, "/1/targets")
+    assert "Veil RGB stars" in html and 'formaction="/1/targets/stars-copy"' not in html

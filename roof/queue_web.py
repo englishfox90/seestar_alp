@@ -157,6 +157,10 @@ def _context() -> dict:
                 "finish": _night_label(finished[target.id]) if target.id in finished else None,
                 "season_end": _season_end(target, seasons.get(target.id), first_key, plan_cfg),
                 "panels": panels,
+                "stars": _stars_note(target, log),
+                "stars_copy": target.framed
+                and target.lp_filter
+                and _key_listed(targets, target_queue.stars_name(target.name)) is None,
             }
         )
     rows = [_plan_row(plan, names) for plan in plans[:SHOWN_NIGHTS]]
@@ -164,6 +168,11 @@ def _context() -> dict:
         context["tonight"] = rows[0]
         context["nights"] = rows[1:]
     return context
+
+
+def _key_listed(targets, name):
+    key = " ".join(name.lower().split())
+    return next((t for t in targets if " ".join(t.name.lower().split()) == key), None)
 
 
 def _sky_targets() -> list[dict]:
@@ -268,7 +277,51 @@ def _form_capture(form) -> dict:
         if form["camera"] not in target_queue.CAMERAS:
             raise falcon.HTTPBadRequest(description="unknown camera")
         changes["camera"] = form["camera"]
+    changes.update(_form_stars(form))
     return changes
+
+
+MAX_STAR_FRAMES = 200
+
+
+def _form_stars(form) -> dict:
+    """The RGB stars choice. The toggle sends nothing when off, so a form that shows
+    it says so with rgb_stars_shown; a form without either leaves it as it is."""
+    changes = {}
+    if "rgb_stars_shown" in form or "rgb_stars" in form:
+        changes["rgb_stars"] = form.get("rgb_stars") == "on"
+    if "star_frames" in form:
+        try:
+            frames = int(form["star_frames"])
+        except (TypeError, ValueError):
+            raise falcon.HTTPBadRequest(description="star_frames must be a whole number") from None
+        if not 1 <= frames <= MAX_STAR_FRAMES:
+            raise falcon.HTTPBadRequest(description="star_frames is out of range")
+        changes["star_frames"] = frames
+    if "star_exposure_s" in form:
+        exposure = _positive(form, "star_exposure_s", maximum=MAX_EXPOSURE_S)
+        if exposure < MIN_EXPOSURE_S:
+            raise falcon.HTTPBadRequest(description="star_exposure_s is out of range")
+        changes["star_exposure_s"] = exposure
+    return changes
+
+
+def _stars_note(target, log) -> str | None:
+    """Where a target's RGB stars stand, for its row."""
+    if target.framed:
+        return None
+    if not target.rgb_stars:
+        return None
+    if not target_queue.wants_stars(target):
+        return "RGB stars are only taken with the LP filter on and the telescope camera."
+    left = planner.star_panels(target, log)
+    frames = f"{target.star_frames} × {target.star_exposure_s:g} s"
+    if not left:
+        return f"RGB stars captured ({frames})."
+    if target.mosaic:
+        done = target.panels - len(left)
+        return f"RGB stars ({frames} a panel): {done} of {target.panels} panels done, taken as each panel is imaged."
+    return f"RGB stars ({frames}) will be taken first, the next time it runs."
 
 
 def _coordinate(text, unit, low, high) -> float:
@@ -490,6 +543,27 @@ class QueueFraming(_QueueAction):
         return f"Saved {target.name}'s framing. It applies from the next start."
 
 
+class QueueStarsCopy(_QueueAction):
+    """Add a framed target's RGB stars as a target of its own: the same framing with
+    no filter and short subs, for one run long enough to cover it."""
+
+    @staticmethod
+    def act(req):
+        target = next((t for t in _queue().all() if t.id == _form(req).get("id")), None)
+        if target is None:
+            return "That target is no longer listed."
+        if not target.framed:
+            return f"{target.name} isn't framed; switch on RGB stars in its settings instead."
+        fields = target_queue.stars_copy(target, _estimates().hours(target.mosaic_scale))
+        added, _ = _queue().merge([fields])
+        if not added:
+            return f"{fields['name']} is already listed."
+        return (
+            f"Added {fields['name']}: the same framing, no filter, {fields['exposure_s']:g} s subs, "
+            f"one {fields['goal_hours']:g} h run."
+        )
+
+
 class QueueRemove(_QueueAction):
     @staticmethod
     def act(req):
@@ -505,4 +579,5 @@ PAGES = {
     "targets/update": QueueUpdate,
     "targets/framing": QueueFraming,
     "targets/remove": QueueRemove,
+    "targets/stars-copy": QueueStarsCopy,
 }

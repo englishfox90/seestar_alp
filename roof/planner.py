@@ -17,6 +17,8 @@ from datetime import datetime, timedelta, timezone
 import ephem
 
 from roof import schedule_tools
+from roof import queue as target_queue
+from roof import sessions
 from roof.sun import night_key, sun_altitude_deg
 
 STEP_S = 300
@@ -564,6 +566,35 @@ def panels_to_shoot(target, log) -> list[str]:
     return [p for p in target.panel_names if p in short and short[p] <= least + PANEL_CATCH_UP_H]
 
 
+# A star run counts once it stacked this share of the frames asked for; one cut short
+# (the roof closing, say) is taken again.
+STARS_ENOUGH = 2 / 3
+# Wall time asked for per star frame, over its exposure: download, and frames dropped.
+STARS_TIME_FACTOR = 1.3
+# Stars wait for another night rather than leave less than this of the target's own run.
+STARS_LEAVE_S = 1200
+
+
+def star_panels(target, log) -> list[str]:
+    """What still needs RGB stars: a mosaic's panel names, or [""] for a single frame.
+    Empty when it has them all, or doesn't want them."""
+    if not target_queue.wants_stars(target):
+        return []
+    key = sessions.base_name(target_queue.stars_name(target.name))
+    enough = max(1, math.ceil(target.star_frames * STARS_ENOUGH))
+    done = {
+        sessions.panel_of(row.get("name")) or ""
+        for row in log.rows()
+        if row["target"] == key and sessions.camera_of(row) == "main" and row.get("stacked", 0) >= enough
+    }
+    return [p for p in (target.panel_names or [""]) if p not in done]
+
+
+def star_panel_s(target) -> int:
+    """Seconds to stack one panel's RGB stars."""
+    return math.ceil(target.star_frames * target.star_exposure_s * STARS_TIME_FACTOR)
+
+
 def measured_rates(targets, log) -> dict:
     rates = {}
     for target in targets:
@@ -612,15 +643,21 @@ def finish_nights(plans: list[NightPlan], targets, log) -> dict:
     return finished
 
 
-def to_schedule(plan: NightPlan, panels: dict | None = None) -> dict:
+def to_schedule(
+    plan: NightPlan, panels: dict | None = None, stars: dict | None = None, switch_overhead_s: float = 180.0
+) -> dict:
     """A schedule the automation can run, up to the first gap worth parking for.
 
     ``panels`` maps a mosaic's target id to the panels to shoot (panels_to_shoot);
     without it every panel is. A mosaic's block is shared equally between them.
+
+    ``stars`` maps a target id to what still needs RGB stars (star_panels). Its first
+    block starts with them, for the panels it shoots tonight, out of the block's time.
     """
     items: list[dict] = []
     cursor = plan.blocks[0].start if plan.blocks else None
     exposure = None
+    starred = set()
     for block in plan.blocks:
         target = block.target
         gap = int(block.start - cursor)
@@ -629,6 +666,37 @@ def to_schedule(plan: NightPlan, panels: dict | None = None) -> dict:
         if gap > 0:
             items.append({"action": "wait_for", "params": {"timer_sec": gap}})
         cursor = block.end
+        chosen = (panels or {}).get(target.id) or target.panel_names
+        star_item, star_s = None, 0
+        wanted = (stars or {}).get(target.id) or []
+        if target.id not in starred and wanted:
+            starred.add(target.id)
+            star_set = [p for p in chosen if p in wanted] if target.mosaic else [""]
+            star_s = (star_panel_s(target) + switch_overhead_s) * len(star_set)
+            if star_set and block.end - block.start - block.overhead_s - star_s >= STARS_LEAVE_S:
+                grid = None
+                if target.mosaic:
+                    grid = {"ra": target.panels_ra, "dec": target.panels_dec, "overlap": target.panel_overlap}
+                    if len(star_set) < target.panels:
+                        grid["selected"] = star_set
+                star_item = schedule_tools.target_item(
+                    {
+                        "target_name": target_queue.stars_name(target.name),
+                        "target_ra_dec": [target.ra, target.dec],
+                        "lp_filter": False,
+                        "panels": grid,
+                    }
+                )
+                star_item["params"].update(panel_time_sec=star_panel_s(target), gain=target.gain)
+                star_ms = int(target.star_exposure_s * 1000)
+                if star_ms != exposure:
+                    items.append(
+                        {"action": "set_setting", "params": {"exp_ms": {"stack_l": star_ms, "continuous": 500}}}
+                    )
+                    exposure = star_ms
+                items.append(star_item)
+            else:
+                star_s = 0
         exposure_ms = int(target.exposure_s * 1000)
         if exposure_ms != exposure:
             items.append(
@@ -641,7 +709,7 @@ def to_schedule(plan: NightPlan, panels: dict | None = None) -> dict:
             if target.mosaic_star_map_angle is not None:
                 mosaic["star_map_angle"] = target.mosaic_star_map_angle
         grid = None
-        panel_time = block.stack_s
+        panel_time = max(60, block.stack_s - star_s)
         if target.mosaic:
             grid = {
                 "ra": target.panels_ra,
@@ -649,12 +717,11 @@ def to_schedule(plan: NightPlan, panels: dict | None = None) -> dict:
                 "overlap": target.panel_overlap,
                 "camera": "wide" if target.camera == "wide" else "main",
             }
-            chosen = (panels or {}).get(target.id) or target.panel_names
             if len(chosen) < target.panels:
                 grid["selected"] = chosen
             # The block's overhead was one slew, solve and focus per panel.
             per_panel = block.overhead_s / target.panels
-            panel_time = max(60, int((block.end - block.start - per_panel * len(chosen)) / len(chosen)))
+            panel_time = max(60, int((block.end - block.start - star_s - per_panel * len(chosen)) / len(chosen)))
         item = schedule_tools.target_item(
             {
                 "target_name": target.name,
@@ -685,8 +752,11 @@ def write_night_plan(settings, targets, log, now: float, directory: str) -> tupl
         when = datetime.fromtimestamp(first.start).strftime("%H:%M")
         return False, f"next target is {first.target.name} at {when}"
     panels = {b.target.id: panels_to_shoot(b.target, log) for b in plan.blocks if b.target.mosaic}
+    stars = {b.target.id: star_panels(b.target, log) for b in plan.blocks}
     schedule_tools.write_schedule(
-        schedule_tools.PLAN_FILE.removesuffix(".json"), to_schedule(plan, panels), directory
+        schedule_tools.PLAN_FILE.removesuffix(".json"),
+        to_schedule(plan, panels, stars, cfg.switch_overhead_s),
+        directory,
     )
     _write_plan_times(plan, targets, directory)
     return True, ""

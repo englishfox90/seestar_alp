@@ -32,6 +32,11 @@ MAX_PANELS_PER_SIDE = 5
 DEFAULT_PANEL_OVERLAP = 20  # percent
 # Shortest run for a new mosaic, per panel, so one night does every panel some good.
 DEFAULT_MOSAIC_PANEL_HOURS = 0.5
+# RGB stars: a short run with no filter, captured once per LP target, so the
+# dual-band image can be given natural-coloured stars in processing.
+DEFAULT_STAR_FRAMES = 30
+DEFAULT_STAR_EXPOSURE_S = 10.0
+STARS_SUFFIX = " RGB stars"
 
 
 @dataclass
@@ -58,6 +63,11 @@ class Target:
     panel_overlap: int = DEFAULT_PANEL_OVERLAP
     moon_sep_deg: float | None = None  # None: the default for its filter
     moon_width_days: float | None = None
+    # Capture a set of RGB star frames once (each panel's, for a mosaic). Only
+    # with the LP filter, and not for a framed target: that gets its own copy.
+    rgb_stars: bool = False
+    star_frames: int = DEFAULT_STAR_FRAMES
+    star_exposure_s: float = DEFAULT_STAR_EXPOSURE_S
     source: str = ""
 
     @property
@@ -79,6 +89,45 @@ class Target:
         if not self.mosaic:
             return []
         return [f"{ra + 1}{dec + 1}" for dec in range(self.panels_dec) for ra in range(self.panels_ra)]
+
+
+def stars_name(name: str) -> str:
+    """The name RGB star frames are stacked under, so they get their own folder
+    and never count toward the target's hours."""
+    return f"{name}{STARS_SUFFIX}"
+
+
+def wants_stars(target) -> bool:
+    """Whether a target captures RGB stars before its own imaging. A framed target
+    can't: a short framed run leaves holes, so it gets a copy instead (stars_copy)."""
+    return bool(
+        getattr(target, "rgb_stars", False)
+        and target.lp_filter
+        and not target.framed
+        and target.camera != "wide"
+    )
+
+
+def stars_copy(target: Target, estimate: float | None = None) -> dict:
+    """Fields for a target that images a framed target's RGB stars: the same framing
+    with no filter and short subs, for one run long enough to cover the framing."""
+    hours = estimate or DEFAULT_FRAMED_SESSION_HOURS
+    return {
+        "name": stars_name(target.name),
+        "ra": target.ra,
+        "dec": target.dec,
+        "goal_hours": hours,
+        "min_session_hours": hours,
+        "priority": target.priority,
+        "lp_filter": False,
+        "gain": target.gain,
+        "exposure_s": target.star_exposure_s,
+        "mosaic_scale": target.mosaic_scale,
+        "mosaic_angle": target.mosaic_angle,
+        "mosaic_star_map_angle": target.mosaic_star_map_angle,
+        "camera": "main",
+        "source": f"RGB stars for {target.name}",
+    }
 
 
 def _key(name: str) -> str:

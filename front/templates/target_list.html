@@ -51,6 +51,8 @@
             <p class="ssc-footnote plan-target__facts-detail">{{ row.framing|e }}, {{ "LP filter" if t.lp_filter else "No filter" }}, {{ t.exposure_s|round(1) }} s, gain {{ t.gain|e }}{% if row.season_end %}, out of reach after about {{ row.season_end|e }}{% endif %}</p>
             <p class="ssc-footnote">{% if row.panels %}Each panel wants {{ "%g"|format(t.goal_hours) }} h. {% for p in row.panels %}Panel {{ p.name }}: {{ p.have }} h{% if not loop.last %}, {% endif %}{% endfor %}. {{ row.sessions }} {{ "run" if row.sessions == 1 else "runs" }}{% else %}{{ row.have }} of {{ "%g"|format(t.goal_hours) }} h in {{ row.sessions }} {{ "run" if row.sessions == 1 else "runs" }}{% endif %}{% if row.rate %}, {{ row.rate }}% of time stacked{% endif %}</p>
             {% if row.partial %}{{ warning(row.partial ~ " h more from framed runs too short to count") }}{% endif %}
+            {% if row.stars %}<p class="ssc-footnote">{{ row.stars|e }}</p>{% endif %}
+            {% if row.stars_copy %}<p class="ssc-footnote">A framed run too short to cover the frame leaves holes, so its RGB stars are a target of their own: the same framing with no filter and {{ "%g"|format(t.star_exposure_s) }} s subs.</p>{% endif %}
           </div>
           {{ form.toggle("Include in the plan", "target-on-" ~ t.id, "enabled", checked=t.enabled) }}
           <div class="plan-target__fields">
@@ -62,6 +64,12 @@
             </div>
             {{ form.field("Exposure (s)", "target-exposure-" ~ t.id, "exposure_s", value=t.exposure_s, type="number", attrs='min="1" max="90" step="any" required') }}
             {{ form.segmented("Filter", "lp_filter", filter_options, selected="on" if t.lp_filter else "off") }}
+            {% if not t.framed %}
+            <input type="hidden" name="rgb_stars_shown" value="1">
+            {{ form.toggle("Capture RGB stars", "target-stars-" ~ t.id, "rgb_stars", checked=t.rgb_stars, help="Once, with no filter, before the LP imaging. Each panel's, for a mosaic") }}
+            {{ form.field("Star frames", "target-star-frames-" ~ t.id, "star_frames", value=t.star_frames, type="number", attrs='min="1" max="200" step="1" required') }}
+            {{ form.field("Star exposure (s)", "target-star-exposure-" ~ t.id, "star_exposure_s", value=t.star_exposure_s, type="number", attrs='min="1" max="90" step="any" required') }}
+            {% endif %}
             {% if t.mosaic %}{{ form.segmented("Camera", "camera", camera_options[:2], selected=t.camera if t.camera == "wide" else "main") }}
             {% elif not t.framed %}{{ form.segmented("Camera", "camera", camera_options, selected=t.camera) }}{% endif %}
             {% if not t.framed %}
@@ -73,6 +81,7 @@
           </div>
           <div class="plan-actions plan-actions--row">
             {{ ui.button("Save", "primary", "submit") }}
+            {% if row.stars_copy %}{{ ui.button("Add an RGB stars target", "secondary", "submit", 'formaction="' ~ root_path ~ page_root ~ '/stars-copy" formnovalidate') }}{% endif %}
             {% if sky_targets is defined %}{{ ui.button("Show", "secondary", "button", 'data-sky-show="' ~ t.id ~ '"') }}{% endif %}
             {{ ui.button("Remove", "secondary", "button", 'data-open-sheet="target-remove-' ~ t.id ~ '"') }}
           </div>

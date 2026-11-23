@@ -1516,3 +1516,122 @@ def test_the_scope_reads_the_wide_stack_with_its_panel():
     state = RealScope(lambda: Dev()).read()
     assert (state.wide_target, state.wide_stacked, state.wide_dropped) == ("Core_21", 42, 3)
     assert state.wide_exposure_s == 10.0 and state.wide_lapse_s is None
+
+
+# ---- RGB stars ---------------------------------------------------------------
+
+
+def _starred(**kw):
+    kw.setdefault("rgb_stars", True)
+    return single("NGC 7000", lp_filter=True, exposure_s=30.0, **kw)
+
+
+def _one_block(target, hours=2.0, overhead=180):
+    plan = planner.NightPlan(key=NIGHT, dark_start=0, dark_end=9000)
+    plan.blocks.append(planner.Block(target, 0, int(hours * 3600), overhead * max(1, target.panels), 1.0))
+    return plan
+
+
+def _imaging(items):
+    return [i for i in items if i["action"] == "start_mosaic"]
+
+
+def test_rgb_stars_run_first_with_no_filter_and_short_subs(tmp_path):
+    target = _starred()
+    log = SessionLog(str(tmp_path / "s.json"))
+    assert planner.star_panels(target, log) == [""]
+    items = to_schedule(_one_block(target), stars={target.id: [""]})["list"]
+    exposures = [i["params"]["exp_ms"]["stack_l"] for i in items if i["action"] == "set_setting"]
+    assert exposures == [10000, 30000]  # the stars' subs, then the target's own
+    stars, main = _imaging(items)
+    assert items.index(stars) < items.index(main)
+    assert stars["params"]["target_name"] == "NGC 7000 RGB stars"
+    assert stars["params"]["is_use_lp_filter"] is False and main["params"]["is_use_lp_filter"] is True
+    assert stars["params"]["panel_time_sec"] == planner.star_panel_s(target) == 390  # 30 x 10 s, with slack
+    assert main["params"]["panel_time_sec"] == 2 * 3600 - 180 - (390 + 180)  # stars come out of the block
+    assert schedule_tools.validate_items(items)[0] == []
+
+
+def test_rgb_stars_are_taken_once(tmp_path):
+    target = _starred()
+    log = SessionLog(str(tmp_path / "s.json"))
+    log.observe(stacking(target="NGC 7000 RGB stars", stacked=12, lapse=200, exposure=10), "n", 1000)
+    log.observe(ScopeState(), "n", 1010)
+    assert planner.star_panels(target, log) == [""]  # cut short: taken again
+    log.observe(stacking(target="NGC 7000 RGB stars", stacked=28, lapse=380, exposure=10), "n", 5000)
+    log.observe(ScopeState(), "n", 5010)
+    assert planner.star_panels(target, log) == []
+    assert log.progress(target).counted_hours == 0  # star frames never count toward the goal
+    items = to_schedule(_one_block(target), stars={target.id: []})["list"]
+    assert [i["params"]["target_name"] for i in _imaging(items)] == ["NGC 7000"]
+
+
+def test_rgb_stars_only_with_the_lp_filter_and_the_telescope(tmp_path):
+    log = SessionLog(str(tmp_path / "s.json"))
+    assert planner.star_panels(_starred(rgb_stars=False), log) == []
+    assert planner.star_panels(replace(_starred(), lp_filter=False), log) == []
+    assert planner.star_panels(replace(_starred(), camera="wide"), log) == []
+    assert planner.star_panels(framed(lp_filter=True, rgb_stars=True), log) == []
+
+
+def test_a_mosaic_takes_rgb_stars_for_the_panels_it_shoots_tonight(tmp_path):
+    target = mosaic(lp_filter=True, rgb_stars=True)
+    log = SessionLog(str(tmp_path / "s.json"))
+    log.observe(stacking(target="Sadr RGB stars_11", stacked=30, lapse=390, exposure=10), "n", 1000)
+    log.observe(ScopeState(), "n", 1010)
+    left = planner.star_panels(target, log)
+    assert left == ["21", "12", "22"]
+    plan = _one_block(target, hours=4.0)
+    items = to_schedule(plan, {target.id: ["11", "21"]}, {target.id: left})["list"]
+    stars, main = _imaging(items)
+    assert stars["params"]["target_name"] == "Sadr RGB stars"
+    assert stars["params"]["selected_panels"] == "21"  # 11 has its stars; 12 and 22 aren't shot tonight
+    assert main["params"]["selected_panels"] == "11;21"
+    assert main["params"]["panel_time_sec"] == (4 * 3600 - (390 + 180) - 2 * 180) // 2
+
+
+def test_rgb_stars_wait_when_the_block_is_too_short(tmp_path):
+    target = _starred()
+    items = to_schedule(_one_block(target, hours=0.25), stars={target.id: [""]})["list"]
+    assert [i["params"]["target_name"] for i in _imaging(items)] == ["NGC 7000"]
+    assert _imaging(items)[0]["params"]["panel_time_sec"] == int(0.25 * 3600) - 180
+
+
+def test_rgb_stars_are_taken_in_the_first_block_only():
+    target = _starred()
+    plan = planner.NightPlan(key=NIGHT, dark_start=0, dark_end=9000)
+    plan.blocks = [planner.Block(target, 0, 3600, 180, 1.0), planner.Block(target, 4200, 7800, 180, 1.0)]
+    items = to_schedule(plan, stars={target.id: [""]})["list"]
+    assert [i["params"]["target_name"] for i in _imaging(items)] == ["NGC 7000 RGB stars", "NGC 7000", "NGC 7000"]
+
+
+def test_page_switches_rgb_stars_and_copies_a_framed_target(page, monkeypatch):
+    client, queue_web, _ = page
+    import roof.web
+
+    monkeypatch.setattr(queue_web, "_front", lambda: _NoPage(), raising=False)
+    monkeypatch.setattr(roof.web, "_front", lambda: _NoPage())
+    queue = queue_web._queue()
+    queue.merge([{"name": "NGC 7000", "ra": 20.98, "dec": 44.3, "lp_filter": True}])
+    target = queue.all()[0]
+    base = f"id={target.id}&goal_hours=10&min_session_hours=1&prior_hours=0&priority=normal&enabled=on"
+    client.simulate_post(
+        "/targets/update", headers=FORM, body=f"{base}&rgb_stars_shown=1&rgb_stars=on&star_frames=20&star_exposure_s=15"
+    )
+    target = queue.all()[0]
+    assert (target.rgb_stars, target.star_frames, target.star_exposure_s) == (True, 20, 15.0)
+    client.simulate_post("/targets/update", headers=FORM, body=base)  # a form without the toggle
+    assert queue.all()[0].rgb_stars
+    client.simulate_post("/targets/update", headers=FORM, body=f"{base}&rgb_stars_shown=1")
+    assert not queue.all()[0].rgb_stars
+    assert client.simulate_post("/targets/update", headers=FORM, body=f"{base}&star_frames=0").status_code == 400
+
+    queue.merge([{"name": "Veil", "ra": 20.87, "dec": 30.48, "lp_filter": True, "mosaic_scale": 1.7, "mosaic_angle": 10.0}])
+    veil = next(t for t in queue.all() if t.name == "Veil")
+    client.simulate_post("/targets/stars-copy", headers=FORM, body=f"id={veil.id}")
+    copy = next(t for t in queue.all() if t.name == "Veil RGB stars")
+    assert (copy.mosaic_scale, copy.mosaic_angle, copy.ra, copy.dec) == (1.7, 10.0, 20.87, 30.48)
+    assert not copy.lp_filter and copy.exposure_s == 10.0
+    assert copy.goal_hours == copy.min_session_hours == 1.375  # one run, at the scope's estimate for 1.7x
+    client.simulate_post("/targets/stars-copy", headers=FORM, body=f"id={veil.id}")
+    assert [t.name for t in queue.all()].count("Veil RGB stars") == 1
