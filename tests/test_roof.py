@@ -1065,6 +1065,33 @@ def test_current_target_falling_below_limit_is_skipped_once(alt_rig):
     assert alt_rig.scope.calls.count("skip_item") == 2
 
 
+def test_rising_target_started_a_step_early_is_not_skipped(alt_rig):
+    # The planner may start a target up to one step before it clears the limit;
+    # the imaging check must not then skip it (Sh2-292, 2026-11-22).
+    alt_rig.settle_and_start()
+    alt_rig.set_scope(item_number=2)
+    start = alt_rig.now
+    # 0.3 deg under the limit, clearing it in 60 s: well inside one step.
+    alt_rig.auto._target_altitude = lambda params, lat, lon, when: 29.7 + (
+        when.timestamp() - start
+    ) / 200.0
+    alt_rig.tick(10)
+    alt_rig.tick(10)
+    assert "skip_item" not in alt_rig.scope.calls
+
+
+def test_setting_target_below_limit_is_still_skipped(alt_rig):
+    start = alt_rig.now
+    alt_rig.settle_and_start()
+    alt_rig.set_scope(item_number=2)
+    alt_rig.tick(10)
+    alt_rig.auto._target_altitude = lambda params, lat, lon, when: 29.0 - (
+        when.timestamp() - start
+    ) / 400.0
+    alt_rig.tick(10)
+    assert alt_rig.scope.calls.count("skip_item") == 1
+
+
 def test_resume_moves_past_a_target_now_too_low(alt_rig):
     alt_rig.settle_and_start()
     alt_rig.set_scope(item_number=2)

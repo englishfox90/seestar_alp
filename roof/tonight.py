@@ -472,12 +472,15 @@ def roof_status(status) -> list:
     """The top bar's status, the same facts the legacy badge gives."""
     if status.get("loop_stale"):
         lines = [{"tone": "danger", "text": "Loop stopped"}]
-    elif status.get("alarm"):
-        lines = [{"tone": "danger", "text": "Roof alarm"}]
-    elif status.get("safe"):
-        lines = [{"tone": "ok", "text": "Roof safe"}]
     else:
-        lines = [{"tone": "danger", "text": "Roof unsafe"}]
+        # The roof's own state always shows; an automation alarm (a failed target,
+        # say) is not about the roof and gets its own line.
+        if status.get("safe"):
+            lines = [{"tone": "ok", "text": "Roof safe"}]
+        else:
+            lines = [{"tone": "danger", "text": "Roof unsafe"}]
+        if status.get("alarm"):
+            lines.append({"tone": "danger", "text": "Automation alarm"})
     if not status.get("loop_stale") and not status.get("connected"):
         lines.append({"tone": "attention", "text": "Scope offline"})
     if status.get("dry_run"):

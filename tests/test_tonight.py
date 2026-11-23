@@ -195,7 +195,10 @@ def test_alarm_does_not_take_stop_away():
 
 def test_status_line_matches_the_legacy_badge():
     assert [s["text"] for s in tonight.roof_status({"loop_stale": True, "connected": False})] == ["Loop stopped"]
-    assert [s["text"] for s in tonight.roof_status({"alarm": "x", "safe": True, "connected": True})] == ["Roof alarm"]
+    assert [s["text"] for s in tonight.roof_status({"alarm": "x", "safe": True, "connected": True})] == ["Roof safe", "Automation alarm"]
+    assert [s["text"] for s in tonight.roof_status({"alarm": "x", "safe": False, "connected": True})] == [
+        "Roof unsafe", "Automation alarm",
+    ]
     assert [s["text"] for s in tonight.roof_status({"safe": False, "connected": False, "dry_run": True})] == [
         "Roof unsafe", "Scope offline", "Dry run",
     ]

@@ -983,7 +983,10 @@ class RoofAutomation:
         item = self._active_items[number - 1]
         if item.get("action") not in schedule_tools.IMAGING_ACTIONS:
             return
-        if self._high_enough(item, s, now):
+        # The planner works in STEP_S steps, so it can start a rising target a few
+        # minutes before it clears the limit (Sh2-292 at 19.7 deg, 2026-11-22). Only
+        # skip one that won't be high enough by the end of that step either.
+        if self._high_enough(item, s, now) or self._high_enough(item, s, now + planner.STEP_S):
             return
         name = item.get("params", {}).get("target_name", "?")
         self._log(f"skipping item {number} ({name}): below {s.min_target_alt_deg:g} deg")
