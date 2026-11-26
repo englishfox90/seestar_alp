@@ -409,6 +409,14 @@ def test_state_updates_every_part_out_of_band(client):
         assert f'id="{part}" hx-swap-oob="innerHTML"' in html, part
 
 
+def test_tonight_page_has_the_night_dial_beside_the_part_polls_morph(client):
+    html = _get(client, "/1/dashboard")
+    # The script draws into #t-dial; polls only ever replace #t-night's data.
+    assert 'id="t-dial"' in html and "night_dial.js" in html
+    assert html.index('id="t-dial"') < html.index('id="t-night"')
+    assert "ssc-sky__" not in html
+
+
 def test_state_escapes_what_it_shows(client):
     client.holder.status = {**IMAGING, "alarm": "<script>x</script>", "target": "<b>y</b>"}
     html = _get(client, "/1/tonight/state")

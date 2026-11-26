@@ -792,7 +792,7 @@ def _sky(plan, settings, now, clock, record, status) -> dict:
             street = site_status.street(site_status._roof_feed.peek(), settings.site_building, clock, now)
         return sky_chart.sky_chart(
             plan["window"], settings.lat, settings.lon, now, clock, record, _outlook(plan, settings, now), status.get("safe"), street,
-            plan.get("blocks"),
+            plan.get("blocks"), settings.min_target_alt_deg,
         )
     except Exception:
         return {"available": False}

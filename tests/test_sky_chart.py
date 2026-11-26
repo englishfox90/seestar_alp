@@ -150,3 +150,36 @@ def test_the_hover_reads_altitudes_roof_and_targets():
     assert m42["alts"][0][1] < m42["alts"][-1][1] and m42["alts"][-1][1] > 40
     assert [p["index"] for p in data["target_paths"]] == [0]
     assert sc.twilight(-10) == "Nautical twilight" and sc.twilight(-20) == "Dark"
+
+
+def test_the_dial_carries_the_sky_overhead_for_every_block():
+    sunset = WINDOW["sunset"]
+    blocks = [
+        {"name": "Veil", "start": sunset + 7200, "end": sunset + 14400, "ra": 20.76, "dec": 30.7, "progress": "now", "goal": "2 of 10 h"},
+        {"name": "No position", "start": sunset + 14400, "end": sunset + 18000, "progress": "next"},
+    ]
+    outlook = {"hours": [{"start": sunset + 9000, "end": sunset + 20000, "state": "closed", "why": "Wind"}]}
+    chart = sc.sky_chart(WINDOW, LAT, LON, sunset + 9000, clock, {"closed": [], "unknown": []}, outlook, True, None, blocks, 20.0)
+    dial = chart["dial"]
+    n = len(dial["samples"])
+    assert len(dial["clocks"]) == n and dial["samples"][0][0] == 0.0 and dial["samples"][-1][0] == 100.0
+    # Sun and moon carry altitude and azimuth; the sun sets in the west.
+    assert all(len(row) == 6 for row in dial["samples"])
+    assert 180 < dial["samples"][0][2] < 300
+    veil, bare = dial["targets"]
+    assert len(veil["track"]) == n and all(0 <= az < 360 and -90 <= alt <= 90 for alt, az in veil["track"])
+    assert veil["progress"] == "now" and veil["when"] == f"{clock(sunset + 7200)} to {clock(sunset + 14400)}"
+    # A block with no fixed position still gets its place on the plan ring.
+    assert bare["track"] is None and bare["name"] == "No position" and bare["start"] == veil["end"]
+    assert [state for _, _, state in dial["roof"]] == ["open", "fc-closed"]
+    assert dial["reasons"][0][2] == "Wind"
+    assert dial["min_alt"] == 20.0 and dial["lat"] == LAT and 0 <= dial["lst0"] < 24
+    assert dial["now"] is not None and dial["label"] == chart["label"]
+    assert round(dial["span_h"] * 3600) == round(WINDOW["sunrise"] - sunset + 2 * sc.MARGIN_S)
+
+
+def test_a_target_track_agrees_with_its_altitudes():
+    times = [WINDOW["sunset"] + k * 3600 for k in range(6)]
+    track = sc.target_track(LAT, LON, 20.76, 30.7, times)
+    alts = sc.target_altitudes(LAT, LON, 20.76, 30.7, times)
+    assert [alt for alt, _ in track] == [round(a, 1) for a in alts]

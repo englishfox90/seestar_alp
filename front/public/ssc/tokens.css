@@ -33,6 +33,12 @@
     --ssc-orange-rgb: 240, 160, 48;
     --ssc-red-rgb: 255, 98, 89;
     --ssc-canvas-rgb: 0, 0, 0;
+    /* The night dial's sky is a picture of the night: its ink stays light in Day. */
+    --ssc-sky-ink: #e9ecf5;
+    --ssc-sky-ink-2: #aab0c2;
+    --ssc-sky-accent: #7db6ff;
+    --ssc-sky-cover: #17181c;
+    --ssc-sky-shade: #06070b;
     color-scheme: dark;
 }
 
@@ -63,6 +69,12 @@
     --ssc-orange-rgb: 168, 84, 0;
     --ssc-red-rgb: 193, 39, 29;
     --ssc-canvas-rgb: 245, 245, 247;
+    /* The night dial's sky is a picture of the night: its ink stays light in Day. */
+    --ssc-sky-ink: #eef0f5;
+    --ssc-sky-ink-2: #b9bdc9;
+    --ssc-sky-accent: #8fc0ff;
+    --ssc-sky-cover: #2a2c33;
+    --ssc-sky-shade: #06070b;
     /* "only": Day is a choice, so Safari's Adaptive Dark Mode (27.3) must not darken it. */
     color-scheme: only light;
 }
@@ -94,6 +106,12 @@
     --ssc-orange-rgb: 212, 0, 0;
     --ssc-red-rgb: 212, 0, 0;
     --ssc-canvas-rgb: 0, 0, 0;
+    /* The night dial's sky is a picture of the night: its ink stays light in Day. */
+    --ssc-sky-ink: #d40000;
+    --ssc-sky-ink-2: #a80000;
+    --ssc-sky-accent: #d40000;
+    --ssc-sky-cover: #1a0000;
+    --ssc-sky-shade: #000000;
     color-scheme: dark;
 }
 
@@ -169,10 +187,8 @@
     --ssc-press-scale: 0.98;
     --ssc-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
     --ssc-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-    /* The sky chart's one-time intro: the night drawn up to now. */
+    /* The night dial's one-time intro: the hand sweeps from dusk to now. */
     --ssc-motion-sky: 1000ms;
-    --ssc-motion-sky-rest: 700ms;
-    --ssc-sky-height: 136px;
 }
 
 @media (min-width: 768px) {
@@ -182,7 +198,6 @@
         --ssc-text-input: 0.9375rem;
         --ssc-gutter: var(--ssc-space-6);
         --ssc-night-height: 12px;
-        --ssc-sky-height: 180px;
     }
 }
 
@@ -202,7 +217,6 @@
     --ssc-motion-menu: 0ms;
     --ssc-motion-image: 0ms;
     --ssc-motion-sky: 0ms;
-    --ssc-motion-sky-rest: 0ms;
     --ssc-text-body: 1rem;
     --ssc-text-footnote: 0.9375rem;
     --ssc-text-caption: 0.8125rem;
@@ -218,7 +232,6 @@
         --ssc-motion-menu: 100ms;
         --ssc-motion-image: 0ms;
         --ssc-motion-sky: 0ms;
-        --ssc-motion-sky-rest: 0ms;
         --ssc-press-scale: 1;
     }
 }

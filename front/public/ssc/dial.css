@@ -1,0 +1,86 @@
+/* The night dial on Tonight: night_dial.js draws it. Rules: front/DESIGN.md, "Night dial".
+   The sky inside is a picture of the night, so it keeps its own ink in Day. Its colours
+   are worked out from the sun and moon in the script; everything else is a token. */
+.t-night { display: flex; flex-direction: column; gap: var(--ssc-space-4); }
+.t-night:focus-visible { outline: var(--ssc-space-1) solid var(--ssc-accent); outline-offset: var(--ssc-space-2); border-radius: var(--ssc-radius-control); }
+.ssc-dial { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: var(--ssc-space-6); }
+.ssc-dial[hidden] { display: none; }
+.ssc-dial__face { position: relative; display: flex; justify-content: center; min-width: 0; }
+.ssc-dial__svg { display: block; max-width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+.ssc-dial__hit { position: absolute; top: 0; left: 50%; transform: translateX(-50%); pointer-events: none; }
+.ssc-dial__grab { pointer-events: stroke; stroke: transparent; touch-action: none; cursor: grab; }
+.ssc-dial__side { display: flex; flex-direction: column; gap: var(--ssc-space-6); min-width: 0; }
+
+.ssc-dial__svg text { font-size: var(--ssc-text-caption); font-variant-numeric: tabular-nums; }
+.ssc-dial__svg .f-t1 { fill: var(--ssc-text-1); }
+.ssc-dial__svg .f-t2 { fill: var(--ssc-text-2); }
+.ssc-dial__svg .f-t3 { fill: var(--ssc-text-3); }
+.ssc-dial__svg .f-ink { fill: var(--ssc-sky-ink); }
+.ssc-dial__svg .f-ink2 { fill: var(--ssc-sky-ink-2); }
+.ssc-dial__svg .s-ink { stroke: var(--ssc-sky-ink); }
+.ssc-dial__svg .f-red { fill: var(--ssc-red); }
+.ssc-dial__svg .f-orange { fill: var(--ssc-orange); }
+.ssc-dial__svg .f-sky-accent { fill: var(--ssc-sky-accent); }
+.ssc-dial__svg .s-sky-accent { stroke: var(--ssc-sky-accent); }
+.ssc-dial__svg .ssc-dial__name { font-size: var(--ssc-text-footnote); font-weight: var(--ssc-weight-strong); }
+.ssc-dial__svg .ssc-dial__strong { font-weight: var(--ssc-weight-strong); }
+.ssc-dial__track { stroke: var(--ssc-fill-1); }
+.ssc-dial__hand { stroke: var(--ssc-text-1); }
+.ssc-dial__sunmark { fill: var(--ssc-orange); stroke: var(--ssc-canvas); stroke-width: 1.5; }
+.ssc-dial__shade { fill: var(--ssc-sky-shade); stroke: var(--ssc-sky-ink-2); stroke-width: 1; }
+.ssc-dial__cover { fill: var(--ssc-sky-cover); }
+.ssc-dial__plate { fill: var(--ssc-sky-shade); opacity: 0.78; }
+.ssc-dial__low { fill: var(--ssc-sky-shade); opacity: 0.32; }
+
+/* The roof, on the ring and round the dome. Record is solid and forecast is broken, so
+   the states read without colour (Red makes them one hue). */
+.ssc-dial__roof, .ssc-dial__rim { stroke: var(--ssc-text-3); }
+.ssc-dial__roof[data-roof="open"], .ssc-dial__rim[data-roof="open"],
+.ssc-dial__roof[data-roof="fc-open"], .ssc-dial__rim[data-roof="fc-open"] { stroke: var(--ssc-green); }
+.ssc-dial__roof[data-roof="fc-open"] { stroke-opacity: 0.5; }
+.ssc-dial__roof[data-roof="fc-maybe"], .ssc-dial__rim[data-roof="fc-maybe"] { stroke: var(--ssc-orange); }
+.ssc-dial__roof[data-roof="fc-maybe"] { stroke-dasharray: 2 4; }
+.ssc-dial__roof[data-roof="closed"], .ssc-dial__rim[data-roof="closed"],
+.ssc-dial__roof[data-roof="fc-closed"], .ssc-dial__rim[data-roof="fc-closed"] { stroke: var(--ssc-red); }
+.ssc-dial__roof[data-roof="closed"] { stroke-dasharray: 2 2; }
+.ssc-dial__roof[data-roof="fc-closed"] { stroke-dasharray: 2 5; }
+.ssc-dial__roof[data-roof="unknown"] { stroke-dasharray: 1 4; }
+
+/* The plan ring: done, now and next, as on the Night Line. */
+.ssc-dial__block { stroke: var(--ssc-accent); stroke-opacity: 0.28; }
+.ssc-dial__block[data-state="now"] { stroke-opacity: 1; }
+.ssc-dial__block[data-state="done"] { stroke: var(--ssc-text-3); stroke-opacity: 0.6; }
+.ssc-dial__svg .ssc-dial__blockname { fill: var(--ssc-text-1); font-weight: var(--ssc-weight-strong); }
+.ssc-dial__svg .ssc-dial__blockname[data-state="now"] { fill: var(--ssc-on-accent); }
+[data-theme="red"] .ssc-dial__block[data-state="now"] { stroke: var(--ssc-text-2); }
+
+/* The readout: the minute being read, in words. */
+.ssc-dial__read { display: flex; flex-direction: column; gap: var(--ssc-space-4); }
+.ssc-dial__read p { margin: 0; }
+.ssc-dial__time { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--ssc-space-3) var(--ssc-space-4); font-size: var(--ssc-text-metric); font-weight: var(--ssc-weight-strong); line-height: 1.15; font-variant-numeric: tabular-nums; }
+.ssc-dial__badge { padding: var(--ssc-space-1) var(--ssc-space-3); border-radius: var(--ssc-radius-control); background: var(--ssc-fill-2); color: var(--ssc-text-1); font-size: var(--ssc-text-footnote); }
+.ssc-dial__badge[data-live] { background: var(--ssc-primary-bg); color: var(--ssc-primary-fg); }
+.ssc-dial__back { margin-left: auto; font-size: var(--ssc-text-footnote); }
+.ssc-dial__sky { font-size: var(--ssc-text-sentence); font-weight: var(--ssc-weight-strong); }
+.ssc-dial__facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ssc-space-4) var(--ssc-space-6); margin: 0; }
+.ssc-dial__facts div { min-width: 0; padding-top: var(--ssc-space-3); border-top: 1px solid var(--ssc-separator); }
+.ssc-dial__facts dt { color: var(--ssc-text-3); font-size: var(--ssc-text-caption); }
+.ssc-dial__facts dd { margin: var(--ssc-space-1) 0 0; font-size: var(--ssc-text-body); font-weight: var(--ssc-weight-strong); font-variant-numeric: tabular-nums; }
+.ssc-dial__facts small { display: block; color: var(--ssc-text-2); font-size: var(--ssc-text-footnote); font-weight: var(--ssc-weight-regular); }
+.ssc-dial__roofword::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: var(--ssc-space-3); border-radius: var(--ssc-radius-full); background: var(--ssc-text-3); }
+.ssc-dial__roofword[data-roof="open"]::before, .ssc-dial__roofword[data-roof="fc-open"]::before { background: var(--ssc-green); }
+.ssc-dial__roofword[data-roof="fc-maybe"]::before { background: var(--ssc-orange); }
+.ssc-dial__roofword[data-roof="closed"]::before, .ssc-dial__roofword[data-roof="fc-closed"]::before { background: var(--ssc-red); }
+.ssc-dial__rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border-radius: var(--ssc-radius-panel); background: var(--ssc-surface); }
+.ssc-dial__rows li { display: flex; justify-content: space-between; gap: var(--ssc-space-5); padding: var(--ssc-space-4) var(--ssc-inset); font-variant-numeric: tabular-nums; }
+.ssc-dial__rows li + li { border-top: 1px solid var(--ssc-separator); }
+.ssc-dial__rows b { font-weight: var(--ssc-weight-strong); }
+.ssc-dial__rows span { color: var(--ssc-text-2); text-align: right; }
+
+@media (min-width: 768px) {
+    .ssc-dial { grid-template-columns: minmax(300px, 540px) minmax(0, 1fr); gap: var(--ssc-space-7); }
+    .ssc-dial__facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 768px) and (max-width: 1099px) {
+    .ssc-dial__facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

@@ -40,15 +40,42 @@ def altitudes(lat, lon, times) -> dict:
     observer.lat, observer.lon = str(lat), str(lon)
     observer.pressure = 0
     sun, moon = ephem.Sun(), ephem.Moon()
-    out = {"sun": [], "moon": [], "moon_lit": []}
+    out = {"sun": [], "moon": [], "moon_lit": [], "sun_az": [], "moon_az": []}
     for when in times:
         observer.date = _ephem_date(when)
         sun.compute(observer)
         moon.compute(observer)
         out["sun"].append(math.degrees(sun.alt))
         out["moon"].append(math.degrees(moon.alt))
+        out["sun_az"].append(math.degrees(sun.az))
+        out["moon_az"].append(math.degrees(moon.az))
         out["moon_lit"].append(moon.phase)
     return out
+
+
+def target_track(lat, lon, ra_hours, dec_deg, times) -> list[list[float]]:
+    """A fixed target's [altitude, azimuth] in degrees at each time: where it is in the sky."""
+    observer = ephem.Observer()
+    observer.lat, observer.lon = str(lat), str(lon)
+    observer.pressure = 0
+    body = ephem.FixedBody()
+    body._ra = ephem.hours(math.radians(float(ra_hours) * 15.0))
+    body._dec = ephem.degrees(math.radians(float(dec_deg)))
+    body._epoch = ephem.J2000
+    out = []
+    for when in times:
+        observer.date = _ephem_date(when)
+        body.compute(observer)
+        out.append([round(math.degrees(body.alt), 1), round(math.degrees(body.az), 1)])
+    return out
+
+
+def sidereal_hours(lon, when) -> float:
+    """Local sidereal time in hours: what the dial turns its stars by."""
+    observer = ephem.Observer()
+    observer.lon = str(lon)
+    observer.date = _ephem_date(when)
+    return round(float(observer.sidereal_time()) * 12 / math.pi, 4)
 
 
 def target_altitudes(lat, lon, ra_hours, dec_deg, times) -> list[float]:
@@ -272,7 +299,61 @@ def _targets(blocks, lat, lon, start, end, pct):
     return out
 
 
-def sky_chart(window, lat, lon, now=None, clock=str, record=None, outlook=None, roof_safe=None, buildings=None, blocks=None) -> dict:
+_STATE_WORDS = {"done": "Done", "now": "Imaging now", "next": "Planned"}
+
+
+def _dial(times, alt, pct, clock, roof, outlook, blocks, lat, lon, start, end, now, waxing, min_alt, ours) -> dict:
+    """What the night dial draws, small enough to ride in the page. The script turns it
+    into the sky overhead at any minute: sun and moon by altitude and azimuth, each
+    target's path, the roof's record and forecast, and the sidereal time and latitude
+    that place its stars. Positions are percentages of the span; clocks are the site's."""
+    reasons = [[pct(h["start"]), pct(h["end"]), h["why"]] for h in (outlook or {}).get("hours") or () if h.get("why")]
+    targets = []
+    for index, block in enumerate(blocks or ()):
+        s, e = block.get("start"), block.get("end")
+        if s is None or e is None:
+            continue
+        s, e = max(s, start), min(e, end)
+        if e <= s:
+            continue
+        track = None
+        if block.get("ra") is not None and block.get("dec") is not None:
+            try:
+                track = target_track(lat, lon, block["ra"], block["dec"], times)
+            except (TypeError, ValueError):
+                track = None
+        targets.append({
+            "index": index,
+            "name": block.get("name") or "",
+            "start": pct(s),
+            "end": pct(e),
+            "when": f"{clock(s)} to {clock(e)}",
+            "progress": block.get("progress") or "next",
+            "state": _STATE_WORDS.get(block.get("progress") or "next", "Planned"),
+            "goal": block.get("goal") or "",
+            "track": track,
+        })  # fmt: skip
+    return {
+        "now": pct(now) if now is not None and start <= now <= end else None,
+        "lat": round(float(lat), 3),
+        "lst0": sidereal_hours(lon, start),
+        "span_h": round((end - start) / 3600, 4),
+        "clocks": [clock(t) for t in times],
+        "samples": [
+            [pct(t), round(s, 1), round(sa, 1), round(m, 1), round(ma, 1), round(lit)]
+            for t, s, sa, m, ma, lit in zip(times, alt["sun"], alt["sun_az"], alt["moon"], alt["moon_az"], alt["moon_lit"])
+        ],
+        "waxing": bool(waxing),
+        "roof": [[pct(s), pct(e), state] for s, e, state in roof],
+        "reasons": reasons,
+        "targets": targets,
+        "min_alt": round(float(min_alt or 0), 1),
+        "building": ours["label"],
+        "roof_now": ours["open"],
+    }
+
+
+def sky_chart(window, lat, lon, now=None, clock=str, record=None, outlook=None, roof_safe=None, buildings=None, blocks=None, min_alt=0.0) -> dict:
     """Everything the page draws. ``window`` is the plan's night (sunset, sunrise,
     dark_start, dark_end); ``outlook`` is the night's entry from roof.forecast;
     ``buildings`` is site_status.street: ours between its neighbours, each roof as
@@ -378,6 +459,7 @@ def sky_chart(window, lat, lon, now=None, clock=str, record=None, outlook=None, 
     return {
         "available": True,
         "hover": hover,
+        "dial": dict(_dial(times, alt, pct, clock, roof, outlook, blocks, lat, lon, start, end, now, waxing, min_alt, ours), label=" ".join(words)),
         "target_paths": [{"index": t["index"], "d": path(t["alts"], t["times"])} for t in targets],
         "view": {"w": VIEW_W, "h": VIEW_H, "horizon": y_of(0, top)},
         "horizon_pct": round(y_of(0, top) * 100 / VIEW_H, 2),
