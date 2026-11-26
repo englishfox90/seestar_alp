@@ -45,6 +45,8 @@ class ScopeState:
     # Battery, charging, temperature and storage, from the device state each tick
     # already reads. None when the scope didn't say. See health_from.
     health: dict | None = None
+    # Plate solves in a row that failed in under a second (the device's count).
+    fast_solve_fails: int = 0
 
 
 def health_from(device_state: dict) -> dict | None:
@@ -124,6 +126,7 @@ class RealScope:
             target=target,
             busy=self.busy(),
             framing=getattr(dev, "framing_status", None),
+            fast_solve_fails=int(getattr(dev, "fast_solve_fails", 0) or 0),
         )
         device_state = self._rpc(dev, "get_device_state")
         mount = device_state.get("mount")
@@ -281,6 +284,13 @@ class RealScope:
     def park(self) -> str | None:
         return _failed(self._device().send_message_param_sync({"method": "scope_park"}))
 
+    def reboot(self) -> str | None:
+        """Reboot the scope. The device parks first, then sends pi_reboot; the
+        connection drops and the device reconnects on its own once it's back."""
+        dev = self._device()
+        dev.fast_solve_fails = 0
+        return _failed(dev.send_message_param_sync({"method": "pi_reboot"}))
+
 
 class DryRunScope:
     """Reads the real scope; every action is simulated."""
@@ -353,3 +363,6 @@ class DryRunScope:
 
     def park(self):
         self._parked = True
+
+    def reboot(self):
+        return None

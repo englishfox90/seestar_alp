@@ -70,6 +70,9 @@ class FakeScope:
     def park(self):
         return self._record("park")
 
+    def reboot(self):
+        return self._record("reboot")
+
 
 class Rig:
     night_history = None
@@ -646,6 +649,7 @@ def test_dry_run_sends_nothing_to_the_real_device_and_walks_transitions(tmp_path
         schedule = {"state": "stopped", "list": [], "item_number": 0}
         scheduler_thread = None
         framing_status = None
+        fast_solve_fails = 0  # read each tick, for the stuck-solver reboot
         imaging_camera = "main"  # read, with event_state, for a wide angle stack
         event_state = {}
         sent = []

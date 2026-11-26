@@ -1635,3 +1635,116 @@ def test_page_switches_rgb_stars_and_copies_a_framed_target(page, monkeypatch):
     assert copy.goal_hours == copy.min_session_hours == 1.375  # one run, at the scope's estimate for 1.7x
     client.simulate_post("/targets/stars-copy", headers=FORM, body=f"id={veil.id}")
     assert [t.name for t in queue.all()].count("Veil RGB stars") == 1
+
+
+# ---- rebooting a scope whose plate solver is stuck ---------------------------
+
+
+def _opens(calls):
+    return sum(1 for c in calls if isinstance(c, tuple) and c[0] == "open_arm")
+
+
+def _fail_with_fast_solves(list_rig, fails=6):
+    """The run's target fails while the solver rejects every frame in under a second."""
+    list_rig.rig.set_scope(fast_solve_fails=fails)
+    _fail_target(list_rig)
+
+
+def test_fast_solve_failures_reboot_then_retry_the_target_straight_away(list_rig):
+    from roof.automation import REBOOT_WAIT_S, REBOOTING
+
+    rig = list_rig.rig
+    rig.settle_and_start()
+    _fail_with_fast_solves(list_rig)
+    name = _failed_name(rig)
+    # Parked first, then the reboot.
+    calls = rig.scope.calls
+    assert calls.index("park") < calls.index("reboot")
+    assert rig.auto.phase == REBOOTING
+    # The scope drops off while it reboots; nothing starts in the meantime.
+    rig.set_scope(connected=False, parked=None, fast_solve_fails=0)
+    rig.tick(60)
+    assert rig.auto.phase == REBOOTING and _opens(calls) == 1
+    # Back, but the wait isn't over yet.
+    rig.set_scope(connected=True, parked=True)
+    rig.tick(60)
+    assert rig.auto.phase == REBOOTING
+    rig.tick(REBOOT_WAIT_S)
+    assert rig.auto.phase == IDLE
+    assert name not in rig.auto._failed_targets
+    assert any("trying" in line and name in line for line in rig.auto.status()["log"])
+    rig.tick(10)
+    assert list_rig.excluded == set()
+    assert _opens(calls) == 2
+
+
+def test_slow_or_few_solve_failures_do_not_reboot(list_rig):
+    rig = list_rig.rig
+    rig.settle_and_start()
+    _fail_with_fast_solves(list_rig, fails=2)
+    assert "reboot" not in rig.scope.calls
+    assert rig.auto.phase == IDLE
+
+
+def test_a_scope_that_never_comes_back_raises_an_alarm(list_rig):
+    from roof.automation import REBOOT_RECONNECT_S, REBOOT_WAIT_S
+
+    rig = list_rig.rig
+    rig.settle_and_start()
+    _fail_with_fast_solves(list_rig)
+    rig.set_scope(connected=False, parked=None)
+    rig.tick(REBOOT_WAIT_S + REBOOT_RECONNECT_S + 1)
+    assert rig.auto.phase == IDLE
+    assert "hasn't reconnected" in rig.auto.status()["alarm"]
+    assert _failed_name(rig)  # still left out: nothing was retried
+
+
+def test_reboots_at_most_twice_a_night(list_rig):
+    from roof.automation import MAX_REBOOTS, REBOOT_WAIT_S
+
+    rig = list_rig.rig
+    rig.settle_and_start()
+    for _ in range(MAX_REBOOTS + 1):
+        _fail_with_fast_solves(list_rig)
+        rig.tick(REBOOT_WAIT_S + 1)
+        rig.auto._failed_targets.clear()
+        rig.tick(10)
+        rig.set_scope(parked=False, sched_state="complete")
+        rig.tick(30)
+        rig.set_scope(sched_state="working", item_number=1)
+        rig.tick(10)
+    assert rig.scope.calls.count("reboot") == MAX_REBOOTS
+
+
+def test_stop_during_the_reboot_wait_cancels_the_retry(list_rig):
+    from roof.automation import REBOOTING
+
+    rig = list_rig.rig
+    rig.settle_and_start()
+    _fail_with_fast_solves(list_rig)
+    assert rig.auto.phase == REBOOTING
+    rig.auto.request("stop")
+    rig.tick(10)
+    assert rig.auto._reboot_retry == []
+    rig.set_scope(parked=True)
+    rig.tick(70)
+    assert rig.scope.calls.count("reboot") == 1
+
+
+def test_device_counts_only_fast_solve_failures_in_a_row():
+    from device.seestar_device import Seestar
+
+    dev = Seestar.__new__(Seestar)
+    dev.fast_solve_fails = 0
+
+    def solve(state, ms):
+        dev._count_solve({"page": "preview", "state": state, "result": {"duration_ms": ms}})
+
+    for _ in range(3):
+        solve("fail", 630)
+    assert dev.fast_solve_fails == 3
+    solve("fail", 30285)  # a real, slow failure: the solver is working
+    assert dev.fast_solve_fails == 0
+    solve("fail", 620)
+    solve("complete", 2100)
+    assert dev.fast_solve_fails == 0

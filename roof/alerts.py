@@ -654,6 +654,9 @@ class NightAlerts:
             else:
                 self._send(f"Skipping {name}", why, "warning", "switching")
 
+    def scope_rebooting(self, why):
+        self._send("Rebooting the scope", why, "warning")
+
     def parked(self):
         self._send("Arm parked", "The firmware reports the mount closed.", kind="parked")
 

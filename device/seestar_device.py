@@ -201,6 +201,10 @@ class Seestar:
         # The framing guard's latest outcome this schedule, for the automation.
         self.framing_status: Optional[dict] = None
         self._framing_seq = 0
+        # Plate solves in a row that failed in under FAST_SOLVE_FAIL_MS: the
+        # solver rejecting frames outright, which a reboot clears. See
+        # roof.automation.FAST_SOLVE_FAILS.
+        self.fast_solve_fails = 0
         self.schedule: Schedule = {
             "version": 1.0,
             "Event": "Scheduler",
@@ -1790,6 +1794,26 @@ class Seestar:
             self._last_stack_wide = "SecondView" in route
         return self._last_stack_wide
 
+    # A working solve takes 2-3 s and a hard field ~30 s before it gives up. One
+    # that fails faster than this never really tried (seen 2026-11-22 and -25,
+    # ~0.6 s each, until a reboot).
+    FAST_SOLVE_FAIL_MS = 1500
+
+    def _count_solve(self, parsed_data):
+        """Count plate solves in a row that failed fast; any other outcome resets it.
+
+        Only the per-attempt events (they carry "page") are counted, so the
+        summary event that repeats each one isn't counted twice.
+        """
+        state = parsed_data.get("state")
+        if state == "complete":
+            self.fast_solve_fails = 0
+        elif state == "fail":
+            result = parsed_data.get("result")
+            ms = result.get("duration_ms") if isinstance(result, dict) else None
+            fast = isinstance(ms, (int, float)) and ms < self.FAST_SOLVE_FAIL_MS
+            self.fast_solve_fails = self.fast_solve_fails + 1 if fast else 0
+
     def _store_event_state(self, event_name, parsed_data):
         """Keep the latest event of each kind; caller holds event_state_lock.
 
@@ -1797,6 +1821,8 @@ class Seestar:
         so Stack keeps counting the telescope's frames. When only the wide
         camera is imaging, its events are the Stack.
         """
+        if event_name == "PlateSolve" and "page" in parsed_data:
+            self._count_solve(parsed_data)
         if event_name == "Stack" and self._is_wide_stack_event(parsed_data):
             self.event_state["WideStack"] = parsed_data
             if self.imaging_camera != "wide":

@@ -34,6 +34,7 @@ from roof.sessions import SessionLog
 from roof.sun import night_key, sun_altitude_deg
 
 IDLE, OPENING, IMAGING, PARKING = "idle", "opening", "imaging", "parking"
+REBOOTING = "rebooting"
 
 OPEN_TIMEOUT_S = 180
 ARM_OPEN_ALARM_S = 300
@@ -65,6 +66,15 @@ NOTHING_KEPT_FRAMES = 10
 NEVER_STARTED_S = 20 * 60
 SKIP_WAIT_S = 2 * 60
 NEVER_STACKED = "the scope never started stacking it, so it probably could not find it (a failed plate solve, say)"
+# After days up, the scope can answer every command while its plate solver rejects
+# each frame in well under a second (2026-11-22 and 2026-11-25; a working solve takes
+# 2-3 s, a hard field ~30 s). Only a reboot clears it. So a target-list run whose
+# targets failed while solves failed fast this many times in a row parks, reboots the
+# scope, waits, checks it's back, and gives those targets their try again straight away.
+FAST_SOLVE_FAILS = 5
+REBOOT_WAIT_S = 5 * 60
+REBOOT_RECONNECT_S = 10 * 60  # after the wait, before giving up on it
+MAX_REBOOTS = 2  # a night
 HEARTBEAT_S = 1800
 COVERAGE_REVIEW_S = 300
 LOOP_STALE_S = 90
@@ -183,6 +193,12 @@ class RoofAutomation:
         self._list_runs_night = ""
         self._launched_at = 0.0
         self._last_connected_at = None  # only ever reported
+        # Targets to try again once the scope has rebooted; set when a run's failures
+        # look like the stuck solver, acted on once the arm is parked.
+        self._reboot_retry = []
+        self._reboot_reason = ""
+        self._reboots = 0
+        self._reboots_night = ""
 
         # Survives an ALP restart: a held or finished night must stay that way.
         self._hold_night = ""
@@ -383,6 +399,8 @@ class RoofAutomation:
                 self._raise_alarm(message)
         elif self.phase == PARKING:
             self._advance_parking(scope, state, now)
+        elif self.phase == REBOOTING:
+            self._advance_rebooting(state, now)
         elif self.phase == OPENING:
             self._advance_opening(scope, s, state, night, now)
         elif self.phase == IMAGING:
@@ -394,7 +412,7 @@ class RoofAutomation:
     # ---- stopping ---------------------------------------------------------------
 
     def _stop_reason(self, s, state, safety, dark, now):
-        if self.phase == PARKING:
+        if self.phase in (PARKING, REBOOTING):  # parked before the reboot
             return None
         if now - self._last_stop_attempt < STOP_RETRY_S:
             return None
@@ -470,6 +488,9 @@ class RoofAutomation:
             self._alarm, self._alarm_after_park = self._alarm_after_park, ""
             self._log("parked: firmware reports mount closed")
             self._alert("parked")
+            if self._reboot_retry:
+                self._begin_reboot(scope, now)
+                return
             if self._start_after_park:
                 self._start_after_park = False
                 self.request("start")
@@ -488,9 +509,78 @@ class RoofAutomation:
         self.phase = IDLE
         self._last_stop_attempt = now
         self._start_after_park = False
+        self._reboot_retry = []  # never reboot an arm that may be up
         self._raise_alarm(f"PARK NOT CONFIRMED after {PARK_ATTEMPTS} attempts (mount.close={state.parked})")
 
+    # ---- rebooting a stuck solver -------------------------------------------------
+
+    def _solver_stuck(self, state, night) -> bool:
+        """Whether the run's failures look like the solver that only a reboot clears."""
+        fails = state.fast_solve_fails
+        if fails < FAST_SOLVE_FAILS:
+            return False
+        if self._reboots_night != night:
+            self._reboots_night, self._reboots = night, 0
+        if self._reboots >= MAX_REBOOTS:
+            self._log(
+                f"plate solves still failing in under a second ({fails} in a row) after "
+                f"{MAX_REBOOTS} reboots tonight; not rebooting again"
+            )
+            return False
+        self._reboot_reason = f"{fails} plate solves in a row failed in under a second"
+        return True
+
+    def _begin_reboot(self, scope, now):
+        names = ", ".join(self._reboot_retry)
+        self._log(f"{self._reboot_reason}, so the solver is stuck; rebooting the scope, then trying {names} again")
+        failure = self._guard(scope.reboot)
+        if failure:
+            self._reboot_retry = []
+            self._log(f"  pi_reboot: {failure}")
+            return
+        self._reboots += 1
+        self.phase = REBOOTING
+        self._deadline = now + REBOOT_WAIT_S
+        self._alert(
+            "scope_rebooting",
+            f"{self._reboot_reason[0].upper()}{self._reboot_reason[1:]}. Rebooting it; "
+            f"{names} get another try once it's back in {REBOOT_WAIT_S // 60} minutes.",
+        )
+
+    def _advance_rebooting(self, state, now):
+        if now < self._deadline:
+            self._note = "waiting for the scope to reboot"
+            return
+        if not state.connected or state.parked is None:
+            if now < self._deadline + REBOOT_RECONNECT_S:
+                self._note = "waiting for the scope to reconnect after its reboot"
+                return
+            self.phase = IDLE
+            self._reboot_retry = []
+            self._raise_alarm(
+                f"the scope hasn't reconnected {(REBOOT_WAIT_S + REBOOT_RECONNECT_S) // 60} minutes after a reboot"
+            )
+            return
+        # Back. Undo the failures the stuck solver caused, so the next plan has them.
+        names, self._reboot_retry = self._reboot_retry, []
+        for name in names:
+            record = self._failed_targets.get(name)
+            if not record:
+                continue
+            record["count"] = record.get("count", 1) - 1
+            record["at"] = 0
+            if record["count"] <= 0:
+                del self._failed_targets[name]
+        self._save_state()
+        self.phase = IDLE
+        self._log(f"scope back after its reboot; trying {', '.join(names)} again")
+
     def _manual_stop(self, scope, state, night, dark, now):
+        if self._reboot_retry:
+            self._log("Stop + Park pressed; not rebooting the scope after all")
+            self._reboot_retry = []
+            if self.phase == REBOOTING:
+                self.phase = IDLE
         session = self.phase in (OPENING, IMAGING) or state.sched_state == "working" or self._foreign(state)
         if dark or session:
             self._hold_night = night
@@ -515,6 +605,9 @@ class RoofAutomation:
             # checks run then.
             self._start_after_park = True
             self._log("Start pressed while parking; starting once the arm is parked")
+            return
+        if self.phase == REBOOTING:
+            self._log("Start refused: the scope is rebooting; its targets get their try once it's back")
             return
         if not dark:
             self._log("Start refused: it is not dark")
@@ -809,6 +902,8 @@ class RoofAutomation:
                 return
             self._note_item(state)
             failed = self._record_failures(night, now)
+            if failed and s.enabled and state.connected and self._solver_stuck(state, night):
+                self._reboot_retry = failed
             if not self._list_run_may_replan(night, now, failed):
                 self._completed_night = night
             self._report_framing_guard(state)
