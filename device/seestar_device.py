@@ -1797,7 +1797,15 @@ class Seestar:
     # A working solve takes 2-3 s and a hard field ~30 s before it gives up. One
     # that fails faster than this never really tried (seen 2026-11-22 and -25,
     # ~0.6 s each, until a reboot).
-    FAST_SOLVE_FAIL_MS = 1500
+    # 2026-11-28 a stuck run mixed 0.6 s failures with one of 1.6 s, which reset the
+    # count under a 1.5 s limit and kept the reboot from firing; 5 s is still well
+    # short of a real attempt.
+    FAST_SOLVE_FAIL_MS = 5000
+    # A goto the firmware hasn't answered with an AutoGoto event by now never
+    # started; one still going after the cap is stuck (a slew plus solves and
+    # auto focus normally takes 1-3 min).
+    GOTO_ACK_TIMEOUT_S = 90
+    GOTO_TIMEOUT_S = 15 * 60
 
     def _count_solve(self, parsed_data):
         """Count plate solves in a row that failed fast; any other outcome resets it.
@@ -4017,7 +4025,31 @@ class Seestar:
         self.logger.info(f"Waiting for {in_op_name} to finish.")
         if in_op_name == "goto_target":
             self.mark_goto_status_as_start()
+            # This loop used to wait forever. On 2026-11-28 the scheduler was stopped
+            # just after a goto was sent; the firmware never sent an AutoGoto event,
+            # so the item thread hung, the scheduler thread never ended, and every
+            # later start-up waited on it. Give up when the firmware hasn't taken the
+            # goto up, when the scheduler that started it has stopped, or after a cap.
+            began = time.time()
+            scheduled = self.schedule.get("state") == "working"
             while self.is_goto():
+                waited = time.time() - began
+                with self.event_state_lock:
+                    acknowledged = "Timestamp" in (self.event_state.get("AutoGoto") or {})
+                if not acknowledged and waited >= self.GOTO_ACK_TIMEOUT_S:
+                    self.logger.warning(
+                        f"goto never started on the scope after {waited:.0f}s; giving up on it"
+                    )
+                    self.mark_goto_status_as_stopped()
+                    break
+                if scheduled and self.schedule.get("state") != "working":
+                    self.logger.info("scheduler stopped while waiting for goto; giving up on it")
+                    self.mark_goto_status_as_stopped()
+                    break
+                if waited >= self.GOTO_TIMEOUT_S:
+                    self.logger.warning(f"goto not finished after {waited:.0f}s; giving up on it")
+                    self.mark_goto_status_as_stopped()
+                    break
                 time.sleep(1)
             result = self.is_goto_completed_ok()
         else:

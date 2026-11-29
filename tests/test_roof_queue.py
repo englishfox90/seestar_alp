@@ -1748,3 +1748,108 @@ def test_device_counts_only_fast_solve_failures_in_a_row():
     solve("fail", 620)
     solve("complete", 2100)
     assert dev.fast_solve_fails == 0
+
+
+def test_a_stuck_target_with_fast_solve_failures_reboots_too(list_rig):
+    # 2026-11-28: every solve failed fast, then the scheduler hung on the next target.
+    # The watchdog's skip didn't move it, so the run was stopped as "target stuck"; that
+    # path parked without rebooting, and the night was lost.
+    from roof.automation import NEVER_STARTED_S, REBOOTING, SKIP_WAIT_S
+
+    rig = list_rig.rig
+    rig.settle_and_start()
+    rig.set_scope(sched_state="working", item_number=1, view_stage="AutoGoto", fast_solve_fails=6)
+    rig.tick(10)
+    rig.tick(NEVER_STARTED_S)
+    assert "skip_item" in rig.scope.calls
+    rig.tick(SKIP_WAIT_S + 1)  # the skip didn't take
+    assert "park" in rig.scope.calls and "reboot" not in rig.scope.calls
+    rig.set_scope(parked=True, sched_state="stopped")
+    rig.tick(10)
+    calls = rig.scope.calls
+    assert calls.index("park") < calls.index("reboot")
+    assert rig.auto.phase == REBOOTING
+
+
+def test_a_stuck_target_without_solve_failures_does_not_reboot(list_rig):
+    from roof.automation import NEVER_STARTED_S, SKIP_WAIT_S
+
+    rig = list_rig.rig
+    rig.settle_and_start()
+    rig.set_scope(sched_state="working", item_number=1, view_stage="AutoGoto", fast_solve_fails=0)
+    rig.tick(10)
+    rig.tick(NEVER_STARTED_S)
+    rig.tick(SKIP_WAIT_S + 1)
+    rig.set_scope(parked=True, sched_state="stopped")
+    rig.tick(10)
+    assert "reboot" not in rig.scope.calls
+
+
+def test_a_1_6_second_solve_failure_still_counts_as_fast():
+    # 2026-11-28's run: 637, 1638, 640, 625, 623, 631 ms. Under the old 1.5 s limit the
+    # 1638 reset the count to 4 and the reboot never fired.
+    from device.seestar_device import Seestar
+
+    dev = Seestar.__new__(Seestar)
+    dev.fast_solve_fails = 0
+    for ms in (637, 1638, 640, 625, 623, 631):
+        dev._count_solve({"page": "preview", "state": "fail", "result": {"duration_ms": ms}})
+    assert dev.fast_solve_fails == 6
+
+
+def _goto_dev(monkeypatch):
+    import threading
+    import types
+
+    from device.seestar_device import Seestar
+
+    dev = Seestar.__new__(Seestar)
+    dev.event_state = {}
+    dev.event_state_lock = threading.RLock()
+    dev.schedule = {"state": "working"}
+    dev.logger = types.SimpleNamespace(info=lambda *a: None, warning=lambda *a: None, debug=lambda *a: None)
+    clock = [0.0]
+    monkeypatch.setattr("device.seestar_device.time.time", lambda: clock[0])
+
+    def sleep(s):
+        clock[0] += s
+
+    monkeypatch.setattr("device.seestar_device.time.sleep", sleep)
+    return dev, clock
+
+
+def test_a_goto_the_scope_never_takes_up_gives_up(monkeypatch):
+    # 2026-11-28: no AutoGoto event ever came for Witch Head; the wait ran 22 minutes
+    # until the run was stopped, and then on, blocking every later start-up.
+    dev, clock = _goto_dev(monkeypatch)
+    assert dev.wait_end_op("goto_target") is False
+    assert dev.GOTO_ACK_TIMEOUT_S <= clock[0] < dev.GOTO_ACK_TIMEOUT_S + 5
+
+
+def test_a_goto_ends_when_its_scheduler_is_stopped(monkeypatch):
+    dev, clock = _goto_dev(monkeypatch)
+    real_sleep = __import__("device.seestar_device", fromlist=["time"]).time.sleep
+
+    def sleep(s):
+        real_sleep(s)
+        dev.event_state["AutoGoto"] = {"state": "working", "Timestamp": "1"}
+        if clock[0] >= 30:
+            dev.schedule["state"] = "stopped"
+
+    monkeypatch.setattr("device.seestar_device.time.sleep", sleep)
+    assert dev.wait_end_op("goto_target") is False
+    assert 30 <= clock[0] < 35
+
+
+def test_a_goto_the_scope_is_working_on_is_waited_for(monkeypatch):
+    dev, clock = _goto_dev(monkeypatch)
+    real_sleep = __import__("device.seestar_device", fromlist=["time"]).time.sleep
+
+    def sleep(s):
+        real_sleep(s)
+        state = "complete" if clock[0] >= 200 else "working"
+        dev.event_state["AutoGoto"] = {"state": state, "Timestamp": "1"}
+
+    monkeypatch.setattr("device.seestar_device.time.sleep", sleep)
+    assert dev.wait_end_op("goto_target") is True
+    assert clock[0] >= 200

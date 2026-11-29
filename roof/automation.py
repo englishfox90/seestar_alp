@@ -885,7 +885,7 @@ class RoofAutomation:
             elif state.parked is False:
                 self._arm_deadline = 0.0
             self._note_item(state)
-            if self._watch_item(scope, state, night, now):
+            if self._watch_item(scope, state, night, now, s.enabled):
                 return
             self._skip_if_too_low(scope, s, state, now)
             self._check_framing(state)
@@ -993,7 +993,7 @@ class RoofAutomation:
         self._alert("target_skipped", name, f"{why[0].upper()}{why[1:]}. {later.capitalize()}.")
         self._save_state()
 
-    def _watch_item(self, scope, state, night, now) -> bool:
+    def _watch_item(self, scope, state, night, now, enabled=True) -> bool:
         """Skip a target the scope is stuck on. True when it ended the run instead."""
         number = state.item_number
         items = self._active_items
@@ -1019,6 +1019,11 @@ class RoofAutomation:
             if self._active_schedule != schedule_tools.TARGET_LIST:
                 self._resume = {"schedule": self._active_schedule, "item": number + 1, "night": night}
                 self._save_state()
+            # A stuck target can be the stuck solver too (2026-11-28: every solve failed
+            # fast, then the next goto hung). Reboot once parked, as a finished run would.
+            failed = self._record_failures(night, now)
+            if failed and enabled and state.connected and self._solver_stuck(state, night):
+                self._reboot_retry = failed
             self._begin_stop(scope, "target stuck", state, night, now, keep_resume=False)
             return True
         if watch["acted"] == float("inf"):
