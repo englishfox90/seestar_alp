@@ -125,6 +125,72 @@ def test_a_check_that_raises_counts_as_missing():
     assert watch.state() == "missing"
 
 
+# ---- mounting the share again ------------------------------------------------------------
+
+
+def _remounting_watch(back=True):
+    """A watch whose folder is missing until a remount brings it back."""
+    clock, runs, tries = Clock(), Runs(), []
+    state = {"there": False}
+
+    def check(directory):
+        return "ok" if state["there"] else "missing"
+
+    def remount(directory):
+        tries.append(directory)
+        state["there"] = back
+        return back
+
+    watch = FolderWatch(
+        lambda: "/Volumes/EMMC Images/MyWorks", every_s=60, clock=clock, check=check, run=runs, remount=remount
+    )
+    return watch, clock, runs, tries
+
+
+def test_a_missing_share_is_mounted_again():
+    # 2026-11-28: the scope rebooted, its share dropped, and MyWorks stayed gone two nights.
+    watch, _, runs, tries = _remounting_watch()
+    watch.state()
+    runs.finish()
+    assert tries == ["/Volumes/EMMC Images/MyWorks"]
+    assert watch.state() == "ok"
+
+
+def test_a_share_that_wont_mount_is_tried_again_only_now_and_then():
+    from roof.alerts import REMOUNT_EVERY_S
+
+    watch, clock, runs, tries = _remounting_watch(back=False)
+    for _ in range(5):
+        watch.state()
+        runs.finish()
+        clock.t += 61
+    assert len(tries) == 1
+    assert watch.state() == "missing"
+    clock.t += REMOUNT_EVERY_S
+    watch.state()
+    runs.finish()
+    assert len(tries) == 2
+
+
+def test_remount_asks_finder_for_the_scope_share_as_guest(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(roof_alerts.sys, "platform", "darwin")
+    roof_alerts.remount_share(
+        "/Volumes/EMMC Images/MyWorks", run=lambda args, **kw: calls.append(args), host=lambda: "10.0.0.1"
+    )
+    assert calls == [["osascript", "-e", 'mount volume "smb://guest:@10.0.0.1/EMMC%20Images"']]
+
+
+def test_remount_leaves_folders_off_a_share_alone(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(roof_alerts.sys, "platform", "darwin")
+    run = lambda args, **kw: calls.append(args)  # noqa: E731
+    assert roof_alerts.remount_share(str(tmp_path / "MyWorks"), run=run, host=lambda: "10.0.0.1") is False
+    assert roof_alerts.remount_share("", run=run, host=lambda: "10.0.0.1") is False
+    assert roof_alerts.remount_share("/Volumes/EMMC Images/MyWorks", run=run, host=lambda: "") is False
+    assert calls == []
+
+
 # ---- judging framed runs -----------------------------------------------------------------
 
 

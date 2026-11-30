@@ -20,6 +20,9 @@ import json
 import logging
 import os
 import re
+import subprocess
+import sys
+import urllib.parse
 import threading
 import time
 from dataclasses import dataclass
@@ -223,6 +226,41 @@ def folder_state(directory: str) -> str:
     return "ok" if any(not name.startswith(".") for name in names) else "empty"
 
 
+# A share that dropped is mounted again at most this often, so a scope that's off
+# isn't asked every check.
+REMOUNT_EVERY_S = 10 * 60
+
+
+def _scope_host() -> str:
+    try:
+        return str(Config.seestars[0]["ip_address"])
+    except Exception:
+        return ""
+
+
+def remount_share(directory: str, run=subprocess.run, host=_scope_host) -> bool:
+    """Mount the scope's share again, as guest, when the folder lives on one
+    (/Volumes/<share>/...). True if the folder is there afterwards.
+
+    The share drops whenever the scope reboots and nothing mounted it again: after
+    the stuck-solver reboot on 2026-11-28 MyWorks was gone for two nights.
+    """
+    parts = os.path.expanduser(directory or "").split(os.sep)
+    if sys.platform != "darwin" or len(parts) < 3 or parts[0] or parts[1] != "Volumes" or not parts[2]:
+        return False
+    address = host()
+    if not address:
+        return False
+    url = f"smb://guest:@{address}/{urllib.parse.quote(parts[2])}"
+    logging.getLogger("roof").info("the MyWorks folder isn't there; mounting %s again", url.replace("guest:@", ""))
+    try:
+        run(["osascript", "-e", f'mount volume "{url}"'], capture_output=True, timeout=60)
+    except Exception as e:
+        logging.getLogger("roof").info("  mounting the share failed: %s", e)
+        return False
+    return os.path.isdir(os.path.expanduser(directory))
+
+
 class FolderWatch:
     """The MyWorks folder's state, checked on a thread of its own at most every
     ``every_s``, so a share that stops answering can't hold up the automation loop.
@@ -230,8 +268,12 @@ class FolderWatch:
     ``state()`` returns at once with the last answer: "unknown" until the first check.
     """
 
-    def __init__(self, directory, every_s=FOLDER_CHECK_S, clock=time.time, check=folder_state, run=None):
+    def __init__(
+        self, directory, every_s=FOLDER_CHECK_S, clock=time.time, check=folder_state, run=None, remount=None
+    ):
         self._directory = directory  # -> the configured folder, or ""
+        self._remount = remount  # (folder) -> True if it's back; tried when it's missing
+        self._remounted_at = None
         self._every_s = every_s
         self._clock = clock
         self._check = check
@@ -262,6 +304,18 @@ class FolderWatch:
             state = self._check(directory)
         except Exception:
             state = "missing"
+        now = self._clock()
+        if (
+            state == "missing"
+            and self._remount
+            and (self._remounted_at is None or now - self._remounted_at >= REMOUNT_EVERY_S)
+        ):
+            self._remounted_at = now
+            try:
+                if self._remount(directory):
+                    state = self._check(directory)
+            except Exception:
+                pass
         with self._lock:
             self._checking = False
             if directory == self._checked_for:

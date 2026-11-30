@@ -1483,7 +1483,9 @@ def get_automation() -> RoofAutomation:
         targets = TargetQueue(os.path.join(base, "roof_targets.json"))
         global _target_queue
         _target_queue = targets
-        stacks_folder = roof_alerts.FolderWatch(lambda: roof_config.load().discord_image_dir)
+        stacks_folder = roof_alerts.FolderWatch(
+            lambda: roof_config.load().discord_image_dir, remount=roof_alerts.remount_share
+        )
         alerts = roof_alerts.NightAlerts(
             roof_alerts.DiscordSender(
                 lambda: roof_alerts.read_webhook(roof_alerts.webhook_path())
