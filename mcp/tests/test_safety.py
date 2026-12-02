@@ -12,3 +12,13 @@ def test_gate_allows_confirmed_physical():
 
 def test_gate_ignores_non_physical():
     assert gate("get_device_state", confirm=False) is None
+
+
+def test_gate_blocks_scheduled_pi_reboot_and_pi_shutdown():
+    # Regression: scheduling pi_reboot / pi_shutdown (the real device RPC method
+    # names) bypassed the confirm gate because only "reboot"/"shutdown" were
+    # listed in PHYSICAL_ACTIONS.
+    for action in ("pi_reboot", "pi_shutdown"):
+        out = gate(action, confirm=False)
+        assert out is not None and out["requires_confirmation"] is True
+        assert gate(action, confirm=True) is None
