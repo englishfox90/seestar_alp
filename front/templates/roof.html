@@ -36,6 +36,9 @@
     {% include 'partials/roof_status.html' %}
   </div>
 
+  {# Two columns on a wide screen (plan.css); one centred column otherwise. #}
+  <div class="plan-split">
+  <div class="plan-split__col">
   <section class="plan-section">
     <h2 class="ssc-section">Session</h2>
     <div class="plan-panel">
@@ -86,8 +89,12 @@
   </section>
 
   {% include 'partials/roof_safety.html' %}
+  </div>
+  <div class="plan-split__col">
 
   {% include 'partials/roof_alerts.html' %}
+  </div>
+  </div>
 
   <div id="roof-targets" class="plan-stack no-htmx-fx">{{ parts.targets(status)|trim }}</div>
 
