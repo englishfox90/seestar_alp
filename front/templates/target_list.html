@@ -28,13 +28,19 @@
     {% if not rows %}
     <div class="plan-panel"><p>Nothing listed yet. Import a plan below, or add a target by hand.</p></div>
     {% else %}
+    {% set complete_count = rows|selectattr("status")|list|length %}
+    {% if complete_count %}
+    <div class="plan-targets__filter">
+      {{ form.toggle("Show complete (" ~ complete_count ~ ")", "show-complete", "", help="Marked complete, or goal met with enough stacks") }}
+    </div>
+    {% endif %}
     <div class="plan-rows plan-targets">
       <div class="plan-targets__head" aria-hidden="true">
         <span>Target</span><span class="plan-targets__progress-head">Progress</span><span>Priority</span><span>Forecast done</span><span></span>
       </div>
       {% for row in rows %}
       {% set t = row.target %}
-      <details class="plan-target" id="target-row-{{ t.id }}"{% if not t.enabled %} data-off="1"{% endif %}>
+      <details class="plan-target" id="target-row-{{ t.id }}"{% if not t.enabled %} data-off="1"{% endif %}{% if row.status %} data-complete="{{ row.status }}"{% endif %}>
         <summary class="plan-target__summary">
           <span class="plan-target__name"><span class="plan-target__title">{{ t.name|e }}</span>{% if row.status == "marked" %} <span class="ssc-row__tag">Complete</span>{% elif row.status == "met" %} <span class="ssc-row__tag">Goal met</span>{% elif not t.enabled %} <span class="ssc-row__tag">Off</span>{% endif %}
             <span class="ssc-row__sub plan-target__facts">{{ row.framing|e }}, {{ "LP filter" if t.lp_filter else "No filter" }}, {{ t.exposure_s|round(1) }} s, gain {{ t.gain|e }}{% if row.season_end %}, out of reach after about {{ row.season_end|e }}{% endif %}</span>

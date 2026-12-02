@@ -258,3 +258,8 @@
     .plan-sky__view { height: auto; aspect-ratio: 1; max-height: 60svh; }
 }
 
+
+/* Complete targets (marked, or goal met) are hidden until "Show complete" is on.
+   One linked to by its #target-row-id stays visible. */
+.plan-targets__filter { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.plan-section:has(#show-complete:not(:checked)) .plan-target[data-complete]:not(:target) { display: none; }
