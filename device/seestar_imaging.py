@@ -110,6 +110,7 @@ class SeestarImaging:
         self.last_stat_frames = None
         self.last_live_view_time = None
         self.last_stacking_frame = None
+        self.last_dropped_frame = None
 
     def __repr__(self):
         return f"{type(self).__name__}(host={self.host}, port={self.port})"
@@ -118,12 +119,22 @@ class SeestarImaging:
         try:
             match event["Event"]:
                 case "Stack":
-                    stacked_frame = event["stacked_frame"] + event["dropped_frame"]
-                    # xxx change to just stacked frame _or_ initial request?
+                    # A dropped frame adds nothing to the stacked image, so the
+                    # stacked count alone decides when to re-fetch (upstream #817).
+                    # The dropped count is still tracked, only to notice a new
+                    # stack: both counters rise within a stack, so either dropping
+                    # back means the scope started over.
+                    stacked_frame = event.get("stacked_frame", 0)
+                    dropped_frame = event.get("dropped_frame", 0)
+                    previous = self.last_stacking_frame
+                    previous_dropped = self.last_dropped_frame
+                    new_stack = (previous is not None and stacked_frame < previous) or (
+                        previous_dropped is not None and dropped_frame < previous_dropped
+                    )
                     if (
                         self.comm.is_connected()
-                        and stacked_frame != self.last_stacking_frame
                         and stacked_frame > 0
+                        and (stacked_frame != previous or new_stack)
                         and self.is_live_viewing
                     ):
                         self.logger.debug(
@@ -132,6 +143,7 @@ class SeestarImaging:
                         # If we get a stack event, we're going to assume we're stacking!
                         self.request_stacked_image()
                     self.last_stacking_frame = stacked_frame
+                    self.last_dropped_frame = dropped_frame
                 case _:
                     pass
         except:

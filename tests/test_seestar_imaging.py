@@ -107,10 +107,55 @@ def test_event_handler_stack_requests_stacked_image(monkeypatch):
 
     imager.event_handler({"Event": "Stack", "stacked_frame": 1, "dropped_frame": 1})
     assert called["stack"] == 1
-    assert imager.last_stacking_frame == 2
+    # The dropped frame does not count toward the stacked image (#817).
+    assert imager.last_stacking_frame == 1
 
     imager.event_handler({"Event": "Unknown", "stacked_frame": 5, "dropped_frame": 0})
     assert called["stack"] == 1
+
+
+def _count_stack_requests(monkeypatch, imager):
+    called = {"stack": 0}
+    monkeypatch.setattr(
+        imager,
+        "request_stacked_image",
+        lambda: called.__setitem__("stack", called["stack"] + 1),
+    )
+    return called
+
+
+def _stack_event(imager, stacked, dropped=0):
+    imager.event_handler({"Event": "Stack", "stacked_frame": stacked, "dropped_frame": dropped})
+
+
+def test_dropped_frames_do_not_refetch_the_stacked_image(monkeypatch):
+    # Upstream #817: a dropped frame leaves the stacked image unchanged, so it must
+    # not trigger a new fetch; only a new stacked frame does.
+    imager = make_imager(monkeypatch)
+    imager.is_live_viewing = True
+    called = _count_stack_requests(monkeypatch, imager)
+
+    _stack_event(imager, 1, dropped=0)  # the first stacked frame
+    _stack_event(imager, 1, dropped=1)  # a drop: nothing new to fetch
+    _stack_event(imager, 1, dropped=2)  # another drop
+    assert called["stack"] == 1
+
+    _stack_event(imager, 2, dropped=2)  # a new stacked frame
+    assert called["stack"] == 2
+
+
+def test_new_stack_at_the_same_count_fetches_again(monkeypatch):
+    # A new stack can begin at the same stacked count the previous one ended on
+    # (a dawn stack that dropped almost everything, upstream #817). The dropped
+    # count falling back reveals it, so a fresh image is fetched.
+    imager = make_imager(monkeypatch)
+    imager.is_live_viewing = True
+    called = _count_stack_requests(monkeypatch, imager)
+
+    _stack_event(imager, 1, dropped=300)  # a long, mostly-dropped stack
+    assert called["stack"] == 1
+    _stack_event(imager, 1, dropped=0)  # a new stack at the same stacked count
+    assert called["stack"] == 2
 
 
 def test_request_stacked_image_emits_protocol_message(monkeypatch):
