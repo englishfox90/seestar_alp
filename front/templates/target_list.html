@@ -28,10 +28,10 @@
     {% if not rows %}
     <div class="plan-panel"><p>Nothing listed yet. Import a plan below, or add a target by hand.</p></div>
     {% else %}
-    {% set complete_count = rows|selectattr("status")|list|length %}
+    {% set complete_count = rows|selectattr("status", "equalto", "marked")|list|length %}
     {% if complete_count %}
     <div class="plan-targets__filter">
-      {{ form.toggle("Show complete (" ~ complete_count ~ ")", "show-complete", "", help="Marked complete, or goal met with enough stacks") }}
+      {{ form.toggle("Show complete (" ~ complete_count ~ ")", "show-complete", "", help="Targets marked complete. Goal met targets always show, ready to process") }}
     </div>
     {% endif %}
     <div class="plan-rows plan-targets">
@@ -42,13 +42,13 @@
       {% set t = row.target %}
       <details class="plan-target" id="target-row-{{ t.id }}"{% if not t.enabled %} data-off="1"{% endif %}{% if row.status %} data-complete="{{ row.status }}"{% endif %}>
         <summary class="plan-target__summary">
-          <span class="plan-target__name"><span class="plan-target__title">{{ t.name|e }}</span>{% if row.status == "marked" %} <span class="ssc-row__tag">Complete</span>{% elif row.status == "met" %} <span class="ssc-row__tag">Goal met</span>{% elif not t.enabled %} <span class="ssc-row__tag">Off</span>{% endif %}
+          <span class="plan-target__name"><span class="plan-target__title">{{ t.name|e }}</span>{% if row.status == "marked" %} <span class="ssc-row__tag" data-tag="complete">Complete</span>{% elif row.status == "met" %} <span class="ssc-row__tag" data-tag="goal-met">Goal met</span>{% elif not t.enabled %} <span class="ssc-row__tag">Off</span>{% endif %}
             <span class="ssc-row__sub plan-target__facts">{{ row.framing|e }}, {{ "LP filter" if t.lp_filter else "No filter" }}, {{ t.exposure_s|round(1) }} s, gain {{ t.gain|e }}{% if row.season_end %}, out of reach after about {{ row.season_end|e }}{% endif %}</span>
           </span>
           <span class="plan-target__bar">{{ ui.bar(row.percent) }}</span>
           <span class="plan-target__have">{{ row.have }} of {{ "%g"|format(t.goal_hours) }} h{% if row.panels %} a panel{% endif %}{% if row.stacks_short %}, {{ row.stacks }} of {{ min_stacks }} stacks{% endif %}</span>
           <span class="plan-target__priority">{{ t.priority|capitalize|e }}</span>
-          <span class="plan-target__forecast">{% if row.status == "marked" %}Complete {{ row.completed|e }}{% elif row.status == "met" %}Goal met{% elif row.finish %}<span class="plan-target__forecast-word">Done </span>{{ row.finish|e }}{% else %}Not within 4 weeks{% endif %}</span>
+          <span class="plan-target__forecast">{% if row.status == "marked" %}Complete {{ row.completed|e }}{% elif row.status == "met" %}<span class="plan-target__process">Goal met, ready to process</span>{% elif row.finish %}<span class="plan-target__forecast-word">Done </span>{{ row.finish|e }}{% else %}Not within 4 weeks{% endif %}</span>
           <span class="plan-target__chevron">{{ ui.icon("down", 16) }}</span>
         </summary>
         <form id="target-{{ t.id }}" class="plan-target__detail" method="post" action="{{ root_path }}{{ page_root }}/update">
