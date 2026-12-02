@@ -262,9 +262,9 @@
 /* Targets marked complete are hidden until "Show complete" is on; goal met ones always
    show, since they're waiting to be processed. One linked to by its #target-row-id
    stays visible. */
-.plan-targets__filter { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.plan-targets__filter { display: flex; justify-content: flex-end; margin-bottom: var(--ssc-space-3); }
 .plan-section:has(#show-complete:not(:checked)) .plan-target[data-complete="marked"]:not(:target) { display: none; }
 /* Goal met is a call to process: orange. Complete is finished: green. */
-.ssc-row__tag[data-tag="goal-met"] { background: rgba(var(--ssc-orange-rgb), 0.18); color: var(--ssc-orange); }
-.ssc-row__tag[data-tag="complete"] { background: rgba(var(--ssc-green-rgb), 0.18); color: var(--ssc-green); }
+.ssc-row__tag[data-tag="goal-met"] { background: color-mix(in srgb, var(--ssc-orange) 18%, transparent); color: var(--ssc-orange); }
+.ssc-row__tag[data-tag="complete"] { background: color-mix(in srgb, var(--ssc-green) 18%, transparent); color: var(--ssc-green); }
 .plan-target__process { color: var(--ssc-orange); font-weight: var(--ssc-weight-strong); }
