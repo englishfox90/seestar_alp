@@ -21,7 +21,8 @@ import requests
 from roof import config as roof_config
 from roof import focus, planner, schedule_tools
 from roof.automation import get_automation, session_log, target_queue
-from roof.sessions import MIN_STACKS, base_name
+from roof.queue import min_stacks
+from roof.sessions import base_name
 from roof.sun import night_key
 from roof.targets import target_altitude_deg
 
@@ -145,8 +146,9 @@ def goal_text(target, log) -> str:
     progress = log.progress(target)
     have = target.prior_hours + progress.counted_hours
     text = f"{have:.1f} of {target.goal_hours:g} h"
-    if not target.mosaic and 0 < progress.stacks < MIN_STACKS:
-        text += f", {progress.stacks} of {MIN_STACKS} stacks"
+    needed = min_stacks(target)
+    if not target.mosaic and 0 < progress.stacks < needed:
+        text += f", {progress.stacks} of {needed} stacks"
     if progress.partial_hours >= 0.05:
         text += f", plus {progress.partial_hours:.1f} h not counted, runs not usable"
     return text

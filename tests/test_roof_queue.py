@@ -9,6 +9,7 @@ import ephem
 import pytest
 
 from roof import planner, schedule_tools
+from roof import queue as target_queue
 from roof.planner import PlanConfig, moon_required_separation, plan_night, to_schedule
 from roof.queue import (
     FramingEstimates,
@@ -488,6 +489,15 @@ def test_a_target_short_of_three_stacks_still_wants_runs(tmp_path):
     assert planner.remaining_hours([target], log)[target.id] == pytest.approx(2 * 1.5)
     for n in range(2):
         log.observe(stacking("M 42", stacked=720, lapse=7300, exposure=10), "n", 30_000 + n * 20_000)
+    assert planner.remaining_hours([target], log)[target.id] == 0
+
+
+def test_an_rgb_stars_target_is_done_with_one_stack(tmp_path):
+    log = SessionLog(str(tmp_path / "s.json"))
+    log.observe(stacking("M 42 RGB stars", stacked=720, lapse=7300, exposure=10), "n", 10_000)
+    target = single("M 42 RGB stars", goal_hours=1.0, min_session_hours=1.5)
+    # A single stack is enough to pull the stars out.
+    assert target_queue.min_stacks(target) == 1
     assert planner.remaining_hours([target], log)[target.id] == 0
 
 

@@ -10,7 +10,7 @@ import threading
 import uuid
 from dataclasses import asdict, dataclass, fields
 
-from roof import schedule_tools
+from roof import schedule_tools, sessions
 
 PRIORITIES = ("low", "normal", "high")
 # main: the telescope; wide: the wide angle camera; both: the two at once.
@@ -97,6 +97,17 @@ def stars_name(name: str) -> str:
     """The name RGB star frames are stacked under, so they get their own folder
     and never count toward the target's hours."""
     return f"{name}{STARS_SUFFIX}"
+
+
+def is_stars(name: str) -> bool:
+    """Whether a target is the RGB stars of another (see stars_copy)."""
+    return str(name).lower().endswith(STARS_SUFFIX.lower())
+
+
+def min_stacks(target) -> int:
+    """Stacked images a target needs before it's done. An RGB stars target needs only
+    one: a single stack is enough to pull the stars out."""
+    return 1 if is_stars(target.name) else sessions.MIN_STACKS
 
 
 def wants_stars(target) -> bool:

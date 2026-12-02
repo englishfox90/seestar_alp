@@ -150,9 +150,10 @@ def _context() -> dict:
             ]
             have = min(p["have"] for p in panels)
             stacks = min(p["stacks"] for p in panels)
-        met = have >= target.goal_hours - 0.05 and stacks >= MIN_STACKS
+        needed = target_queue.min_stacks(target)
+        met = have >= target.goal_hours - 0.05 and stacks >= needed
         percent = min(100, round(100 * have / target.goal_hours)) if target.goal_hours else 100
-        if stacks < MIN_STACKS:
+        if stacks < needed:
             percent = min(percent, 99)  # not done until there are enough to stack together
         context["rows"].append(
             {
@@ -175,7 +176,8 @@ def _context() -> dict:
                     for r in log.target_rows(target)
                     if log.reason(target, r)
                 ],
-                "stacks_short": stacks < MIN_STACKS,
+                "stacks_short": stacks < needed,
+                "min_stacks": needed,
                 # "marked": marked complete by hand; "met": hours and stacks both reached.
                 "status": "marked" if target.completed else "met" if met else None,
                 "completed": _night_label(target.completed) if target.completed else None,

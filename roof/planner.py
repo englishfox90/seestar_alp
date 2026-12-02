@@ -539,11 +539,11 @@ def _why_not(target, masks, cfg, first_index) -> str:
     return "other targets scored higher"
 
 
-def _still_wanted(goal_left: float, stacks: int, run_hours: float) -> float:
+def _still_wanted(goal_left: float, stacks: int, run_hours: float, needed: int = sessions.MIN_STACKS) -> float:
     """Hours still wanted: what's short of the goal, but at least one shortest run for
-    each stacked image short of MIN_STACKS, since they can't be stacked together until
-    there are that many."""
-    return max(goal_left, max(0, sessions.MIN_STACKS - stacks) * run_hours, 0.0)
+    each stacked image short of the ``needed`` (target_queue.min_stacks), since they
+    can't be stacked together until there are that many."""
+    return max(goal_left, max(0, needed - stacks) * run_hours, 0.0)
 
 
 def remaining_hours(targets, log) -> dict:
@@ -557,13 +557,16 @@ def remaining_hours(targets, log) -> dict:
             stacks = log.panel_stacks(t)
             per_panel = t.min_session_hours / t.panels
             out[t.id] = sum(
-                _still_wanted(t.goal_hours - t.prior_hours - have, stacks.get(p, 0), per_panel)
+                _still_wanted(t.goal_hours - t.prior_hours - have, stacks.get(p, 0), per_panel, target_queue.min_stacks(t))
                 for p, have in log.panel_hours(t).items()
             )
         else:
             progress = log.progress(t)
             out[t.id] = _still_wanted(
-                t.goal_hours - t.prior_hours - progress.counted_hours, progress.stacks, t.min_session_hours
+                t.goal_hours - t.prior_hours - progress.counted_hours,
+                progress.stacks,
+                t.min_session_hours,
+                target_queue.min_stacks(t),
             )
     return out
 
@@ -577,7 +580,8 @@ def panels_to_shoot(target, log) -> list[str]:
     """A mosaic's panels still short of their goal and furthest behind, in order."""
     have = {p: target.prior_hours + h for p, h in log.panel_hours(target).items()}
     stacks = log.panel_stacks(target)
-    short = {p: h for p, h in have.items() if h < target.goal_hours - 1e-6 or stacks.get(p, 0) < sessions.MIN_STACKS}
+    needed = target_queue.min_stacks(target)
+    short = {p: h for p, h in have.items() if h < target.goal_hours - 1e-6 or stacks.get(p, 0) < needed}
     if not short:
         return []
     least = min(short.values())
