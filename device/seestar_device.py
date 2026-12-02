@@ -160,7 +160,7 @@ class Seestar:
         self.get_msg_thread: Optional[threading.Thread] = None
         self.heartbeat_msg_thread: Optional[threading.Thread] = None
         self.is_debug: bool = is_debug
-        self.response_dict: OrderedDict[int, dict] = FixedSizeOrderedDict(max=100)
+        self.response_dict: OrderedDict[int, dict] = FixedSizeOrderedDict(maxsize=100)
         # Notified whenever the receive thread stores a reply, so a sync caller
         # wakes as soon as its reply lands instead of on a fixed polling tick.
         self._response_cond = threading.Condition()
