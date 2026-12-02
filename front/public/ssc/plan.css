@@ -5,7 +5,7 @@
 .plan-page strong { font-weight: var(--ssc-weight-strong); }
 .plan-page code { font-size: var(--ssc-text-footnote); overflow-wrap: anywhere; }
 .plan-column > * { width: 100%; max-width: 640px; }
-.plan-column { align-items: flex-start; }
+.plan-column { align-items: center; }
 
 .plan-stack { display: flex; flex-direction: column; gap: var(--ssc-gap); }
 .plan-stack--tight { gap: var(--ssc-space-2); }

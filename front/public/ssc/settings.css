@@ -1,9 +1,9 @@
 /* Settings. One grouped column; spec: front/DESIGN.md section 6. */
 
 .s-page { padding-top: var(--ssc-space-5); }
-.s-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--ssc-space-4); max-width: 640px; margin: 0 0 var(--ssc-space-5); }
+.s-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--ssc-space-4); max-width: 640px; margin: 0 auto var(--ssc-space-5); }
 .s-firmware { margin: 0; }
-.s-column { display: flex; flex-direction: column; gap: var(--ssc-space-5); max-width: 640px; margin: 0; }
+.s-column { display: flex; flex-direction: column; gap: var(--ssc-space-5); max-width: 640px; margin: 0 auto; }
 .s-form { display: flex; flex-direction: column; gap: var(--ssc-space-5); }
 .s-saved { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ssc-space-3); }
 .s-version { margin: 0; text-align: center; }
@@ -184,10 +184,10 @@
 #actionTab .nav-link.active { background: var(--ssc-fill-2); color: var(--ssc-text-1); font-weight: var(--ssc-weight-strong); }
 
 /* Wide screens (2026-12-01, amends DESIGN.md T3's single 640 column): a page that is
-   one form with a sticky Save bar stays one column, centred; a page of separate
-   panels (data-layout="panels") uses two columns across the page. */
+   one form with a sticky Save bar stays one centred column; a page of separate
+   panels (data-layout="panels") uses two columns across the page. Narrower, every
+   T3 column is centred. */
 @media (min-width: 1200px) {
-    .s-head, .s-column { margin-inline: auto; }
     .s-page[data-layout="panels"] .s-head { max-width: none; }
     .s-page[data-layout="panels"] .s-column { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; max-width: none; }
     .s-page[data-layout="panels"] .s-column > :is(.ssc-notice, .s-auth, .s-version, .s-saved) { grid-column: 1 / -1; }
