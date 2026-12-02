@@ -395,9 +395,9 @@ def test_a_run_is_one_row_however_often_it_is_seen(tmp_path):
 
 def test_a_reading_between_exposures_keeps_the_hours(tmp_path):
     log = SessionLog(str(tmp_path / "s.json"))
-    log.observe(stacking("M 42", stacked=60, lapse=600, exposure=10), "n", 1000)
-    log.observe(stacking("M 42", stacked=61, lapse=610, exposure=0.0), "n", 1010)
-    assert log.progress(single("M 42")).counted_hours == pytest.approx(61 * 10 / 3600)
+    log.observe(stacking("M 42", stacked=100, lapse=1100, exposure=10), "n", 1000)
+    log.observe(stacking("M 42", stacked=101, lapse=1110, exposure=0.0), "n", 1010)
+    assert log.progress(single("M 42")).counted_hours == pytest.approx(101 * 10 / 3600)
 
 
 def test_a_restart_of_alp_continues_the_run(tmp_path):
@@ -454,7 +454,53 @@ def _ended_run(log, lapse, stacked=74, exposure=30.0, at=10000):
     log.observe(ScopeState(), "n", at + 10)
 
 
-def test_a_covered_framing_counts_however_short(tmp_path):
+def test_a_covered_framing_short_of_a_full_cycle_does_not_count(tmp_path):
+    # 2026-11-19: a 27 min Sh2-171 run of a 1.025 h framing came out 1% black.
+    log = SessionLog(str(tmp_path / "s.json"), cycle_hours=lambda scale: 1.0)
+    _ended_run(log, lapse=1620)
+    log.review("share", 10000 + 600, folder="ok", find=lambda d, n, e: "/x/Stacked_74.jpg", measure=lambda p: 0.01)
+    progress = log.progress(framed())
+    assert progress.counted_hours == 0 and progress.stacks == 0
+    assert progress.partial_hours == pytest.approx(74 * 30 / 3600)
+
+
+def test_a_covered_framing_of_a_full_cycle_counts(tmp_path):
+    log = SessionLog(str(tmp_path / "s.json"), cycle_hours=lambda scale: 1.0)
+    _ended_run(log, lapse=3600)
+    log.review("share", 10000 + 600, folder="ok", find=lambda d, n, e: "/x/Stacked_74.jpg", measure=lambda p: 0.01)
+    progress = log.progress(framed())
+    assert progress.counted_hours == pytest.approx(74 * 30 / 3600) and progress.stacks == 1
+
+
+def test_the_cycle_comes_from_the_scopes_estimate_beside_the_log(tmp_path):
+    (tmp_path / "roof_framing.json").write_text('{"2.30": 2.125}')
+    log = SessionLog(str(tmp_path / "s.json"))
+    _ended_run(log, lapse=2 * 3600)  # covered, but short of 2.125 h
+    log.review("share", 10000 + 600, folder="ok", find=lambda d, n, e: "/x/s.jpg", measure=lambda p: 0.0)
+    assert log.progress(framed()).counted_hours == 0
+
+
+def test_a_target_short_of_three_stacks_still_wants_runs(tmp_path):
+    log = SessionLog(str(tmp_path / "s.json"))
+    log.observe(stacking("M 42", stacked=720, lapse=7300, exposure=10), "n", 10_000)
+    target = single("M 42", goal_hours=1.0, min_session_hours=1.5)
+    # 2 h is past the 1 h goal, but one stack can't be stacked with others: two more runs.
+    assert planner.remaining_hours([target], log)[target.id] == pytest.approx(2 * 1.5)
+    for n in range(2):
+        log.observe(stacking("M 42", stacked=720, lapse=7300, exposure=10), "n", 30_000 + n * 20_000)
+    assert planner.remaining_hours([target], log)[target.id] == 0
+
+
+def test_a_target_marked_complete_is_not_planned(tmp_path):
+    log = SessionLog(str(tmp_path / "s.json"))
+    target = single("M 42", goal_hours=10.0, completed="2026-12-01")
+    remaining = planner.remaining_hours([target], log)
+    assert remaining[target.id] == 0
+    plan = plan_night([target], remaining, NIGHT, CFG)
+    assert not plan.blocks and plan.skipped[target.id] == "marked complete"
+
+
+def test_a_covered_framing_counts_without_a_known_cycle(tmp_path):
     log = SessionLog(str(tmp_path / "s.json"))
     _ended_run(log, lapse=1200)
     judged = log.review("share", 10000 + 600, folder="ok", find=lambda d, n, e: "/x/Stacked_74.jpg", measure=lambda p: 0.07)
@@ -510,10 +556,19 @@ def test_black_share_reads_a_real_jpeg(tmp_path):
     assert black_share(str(path)) == pytest.approx(0.25, abs=0.02)
 
 
-def test_short_single_frame_run_still_counts(tmp_path):
+def test_a_single_frame_stack_too_thin_to_use_does_not_count(tmp_path):
     log = SessionLog(str(tmp_path / "s.json"))
     log.observe(stacking("M 42", stacked=60, lapse=600, exposure=10), "n", 1000)
-    assert log.progress(single("M 42")).counted_hours == pytest.approx(60 * 10 / 3600)
+    progress = log.progress(single("M 42"))
+    assert progress.counted_hours == 0.0 and progress.stacks == 0
+    assert progress.partial_hours == pytest.approx(60 * 10 / 3600)
+
+
+def test_a_single_frame_stack_of_a_quarter_hour_counts(tmp_path):
+    log = SessionLog(str(tmp_path / "s.json"))
+    log.observe(stacking("M 42", stacked=90, lapse=1000, exposure=10), "n", 1000)
+    progress = log.progress(single("M 42"))
+    assert progress.counted_hours == pytest.approx(0.25) and progress.stacks == 1
 
 
 def test_mosaic_panel_suffix_counts_for_its_target(tmp_path):
@@ -1143,7 +1198,7 @@ def test_goal_text_leaves_out_framed_runs_with_holes(tmp_path):
     log.observe(stacking(stacked=180, lapse=3600, exposure=20, scale=1.7), "n", 10000)
     log.observe(ScopeState(), "n", 10010)
     log.review("share", 11000, folder="ok", find=lambda d, n, e: "/x/s.jpg", measure=lambda p: 0.8)
-    assert dash.goal_text(framed(goal_hours=15.0), log) == "0.0 of 15 h, plus 1.0 h not counted, framing not covered"
+    assert dash.goal_text(framed(goal_hours=15.0), log) == "0.0 of 15 h, plus 1.0 h not counted, runs too short to use"
     assert dash.goal_text(framed(goal_hours=15.0, prior_hours=2.0), log).startswith("2.0 of 15 h")
 
 
@@ -1279,6 +1334,10 @@ def test_a_night_shoots_the_panels_furthest_behind(tmp_path):
     done = mosaic(goal_hours=0.2)
     log.observe(stacking("Sadr_12", stacked=90, lapse=1000, exposure=10), "n", 30_000)
     log.observe(stacking("Sadr_22", stacked=90, lapse=1000, exposure=10), "n", 40_000)
+    # Every panel has its hours, but one stack each can't be stacked together.
+    assert planner.panels_to_shoot(done, log) == ["21", "12", "22"]
+    for n, panel in enumerate(["11", "21", "12", "22"] * 2):
+        log.observe(stacking(f"Sadr_{panel}", stacked=90, lapse=1000, exposure=10), "n", 50_000 + n * 10_000)
     assert planner.panels_to_shoot(done, log) == []
 
 
@@ -1430,14 +1489,14 @@ def test_wide_stacks_are_their_own_runs_and_count_only_for_a_wide_target(tmp_pat
     # The telescope and the wide camera stacking the same panel at once.
     both = replace(
         stacking("Core_21", stacked=100, lapse=1200, exposure=10),
-        wide_target="Core_21", wide_stacked=60, wide_exposure_s=10.0,
+        wide_target="Core_21", wide_stacked=90, wide_exposure_s=10.0,
     )
     log.observe(both, "n", 10_000)
     rows = log.rows()
     assert sorted(r.get("camera", "main") for r in rows) == ["main", "wide"]
     wide = mosaic("Core", across=2, up=1, camera="wide")
     tele = mosaic("Core", across=2, up=1)
-    assert log.panel_hours(wide)["21"] == pytest.approx(60 * 10 / 3600)
+    assert log.panel_hours(wide)["21"] == pytest.approx(90 * 10 / 3600)
     assert log.panel_hours(tele)["21"] == pytest.approx(100 * 10 / 3600)
 
 

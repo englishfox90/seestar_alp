@@ -457,7 +457,7 @@ def test_summary_marks_a_framed_run_with_holes_as_not_counted_toward_the_goal(tm
     assert entry["hours"] == 1.0
     assert entry["hours_not_counted"] == 1.0
     assert entry["goal"]["have_hours"] == 0.0
-    assert entry["goal"]["text"] == "0.0 of 8 h, plus 1.0 h not counted, framing not covered"
+    assert entry["goal"]["text"] == "0.0 of 8 h, plus 1.0 h not counted, runs too short to use"
 
 
 def test_summary_invents_no_hours_for_a_run_with_no_exposure_known(tmp_path):
@@ -531,7 +531,7 @@ def test_night_json_serves_tonight_and_only_reads(client, history, monkeypatch):
     }
     assert response.json["summary"]["total_hours"] == 1.0
     assert response.json["summary"]["kept_percent"] == 75
-    assert response.json["summary"]["targets"][0]["goal"]["text"] == "1.0 of 10 h"
+    assert response.json["summary"]["targets"][0]["goal"]["text"] == "1.0 of 10 h, 1 of 3 stacks"
 
 
 def test_night_json_with_nothing_recorded(client, monkeypatch):

@@ -18,6 +18,7 @@ from roof import planner, schedule_tools
 from roof import queue as target_queue
 from roof import sky_window
 from roof.automation import session_log
+from roof.sessions import MIN_STACK_HOURS, MIN_STACKS
 from roof.web import _Action, _form, _front, shell_context
 
 # Nights planned ahead for the finish dates; only the first SHOWN_NIGHTS are listed.
@@ -114,6 +115,8 @@ def _context() -> dict:
         "site_known": True,
         "weather_until": None,
         "typical_open": round(settings.typical_open_chance * 100),
+        "min_stacks": MIN_STACKS,
+        "min_stack_minutes": round(MIN_STACK_HOURS * 60),
     }
     if not (settings.lat or settings.lon):
         context["site_known"] = False
@@ -136,13 +139,20 @@ def _context() -> dict:
         estimate = estimates.hours(target.mosaic_scale) if target.framed else None
         have = target.prior_hours + progress.counted_hours
         panels = None
+        stacks = progress.stacks
         if target.mosaic:
             # Per panel: the bar shows the panel furthest behind.
+            panel_stacks = log.panel_stacks(target)
             panels = [
-                {"name": name, "have": round(target.prior_hours + hours, 1)}
+                {"name": name, "have": round(target.prior_hours + hours, 1), "stacks": panel_stacks.get(name, 0)}
                 for name, hours in log.panel_hours(target).items()
             ]
             have = min(p["have"] for p in panels)
+            stacks = min(p["stacks"] for p in panels)
+        met = have >= target.goal_hours - 0.05 and stacks >= MIN_STACKS
+        percent = min(100, round(100 * have / target.goal_hours)) if target.goal_hours else 100
+        if stacks < MIN_STACKS:
+            percent = min(percent, 99)  # not done until there are enough to stack together
         context["rows"].append(
             {
                 "target": target,
@@ -151,8 +161,13 @@ def _context() -> dict:
                 "short": _short_of_estimate(target.min_session_hours, estimate),
                 "have": round(have, 1),
                 "partial": round(progress.partial_hours, 1),
-                "percent": min(100, round(100 * have / target.goal_hours)) if target.goal_hours else 100,
+                "percent": 100 if target.completed else percent,
                 "sessions": progress.sessions,
+                "stacks": stacks,
+                "stacks_short": stacks < MIN_STACKS,
+                # "marked": marked complete by hand; "met": hours and stacks both reached.
+                "status": "marked" if target.completed else "met" if met else None,
+                "completed": _night_label(target.completed) if target.completed else None,
                 "rate": round(progress.measured_rate * 100) if progress.measured_rate else None,
                 "finish": _night_label(finished[target.id]) if target.id in finished else None,
                 "season_end": _season_end(target, seasons.get(target.id), first_key, plan_cfg),
@@ -564,6 +579,23 @@ class QueueStarsCopy(_QueueAction):
         )
 
 
+class QueueComplete(_QueueAction):
+    """Mark a target complete, so it's no longer planned, or open it again."""
+
+    @staticmethod
+    def act(req):
+        form = _form(req)
+        listed = next((t for t in _queue().all() if t.id == form.get("id")), None)
+        if listed is None:
+            return "That target is no longer listed."
+        if form.get("complete") == "1":
+            day = datetime.now(_front().site_timezone()).date().isoformat()
+            _queue().update(listed.id, completed=day)
+            return f"{listed.name} is marked complete and won't be planned. Its sessions are kept."
+        _queue().update(listed.id, completed=None)
+        return f"{listed.name} is open again and back in the plan."
+
+
 class QueueRemove(_QueueAction):
     @staticmethod
     def act(req):
@@ -579,5 +611,6 @@ PAGES = {
     "targets/update": QueueUpdate,
     "targets/framing": QueueFraming,
     "targets/remove": QueueRemove,
+    "targets/complete": QueueComplete,
     "targets/stars-copy": QueueStarsCopy,
 }

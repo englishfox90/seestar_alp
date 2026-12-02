@@ -28,6 +28,16 @@ COVERAGE_GIVE_UP_S = 6 * 3600
 COVERAGE_RECHECK_S = 3 * 86400
 # Without an image to judge, a framed run counts once it has run this long.
 UNJUDGED_MIN_S = 3600
+# A framed run must also last one full cycle of its framing, the scope's own estimate
+# for that size (roof_framing.json beside the log). A run that only swept the panels
+# once comes out without black holes but too thin to stack with full ones: on
+# 2026-11-19 a 27 min Sh2-171 run of a 1.025 h framing came out 1% black. The slack
+# lets a run that stopped on the dot count.
+CYCLE_SLACK = 0.95
+# A single frame stacked for less than this is too thin to add to the others.
+MIN_STACK_HOURS = 0.25
+# Stacked images a target needs before they can be stacked together.
+MIN_STACKS = 3
 SAME_RUN_TOLERANCE_S = 300
 _PANEL_SUFFIX = re.compile(r"_\d+$")
 
@@ -54,12 +64,20 @@ def counted_camera(target) -> str:
     return "wide" if getattr(target, "camera", "main") == "wide" and not target.framed else "main"
 
 
-def counts(target, row) -> bool:
-    """Whether a run counts toward its target's goal. Single frames always do. A framed
-    run does when its saved image came out covered, or with no image judged, once it ran
-    an hour."""
+def run_hours(row) -> float:
+    return row.get("stacked", 0) * (row.get("exposure_s") or 0) / 3600
+
+
+def counts(target, row, cycle_hours: float | None = None) -> bool:
+    """Whether a run's stacked image is usable toward its target's goal.
+
+    A single frame's is once it stacked MIN_STACK_HOURS. A framed run's is when its saved
+    image came out covered (with no image judged, once it ran an hour) and it ran one
+    full cycle of its framing, ``cycle_hours``, when the scope has estimated one."""
     if target is None or not target.framed:
-        return True
+        return run_hours(row) >= MIN_STACK_HOURS - 1e-9
+    if cycle_hours and row.get("wall_s", 0) < cycle_hours * 3600 * CYCLE_SLACK:
+        return False
     covered = row.get("covered")
     if covered is None:
         return row.get("wall_s", 0) >= UNJUDGED_MIN_S
@@ -69,15 +87,23 @@ def counts(target, row) -> bool:
 @dataclass(frozen=True)
 class Progress:
     counted_hours: float = 0.0
-    partial_hours: float = 0.0  # framed runs that left holes in the framing
+    partial_hours: float = 0.0  # runs too short to use: holes, part of a cycle, too thin
     sessions: int = 0
+    stacks: int = 0  # runs whose stacked image is usable
     wall_hours: float = 0.0
     measured_rate: float | None = None  # stacked time / wall time
 
 
 class SessionLog:
-    def __init__(self, path: str):
+    def __init__(self, path: str, cycle_hours=None):
+        """``cycle_hours(scale)`` is one full cycle of a framing that size, in hours, or
+        None if unknown. By default it's the scope's estimates kept beside the log."""
         self._path = path
+        if cycle_hours is None:
+            from roof.queue import FramingEstimates
+
+            cycle_hours = FramingEstimates(os.path.join(os.path.dirname(path) or ".", "roof_framing.json")).hours
+        self._cycle_hours = cycle_hours
         self._lock = threading.Lock()
         self._rows = self._read()
         self._dirty_since = None
@@ -240,40 +266,62 @@ class SessionLog:
                 self._save()
         return judged
 
-    def panel_hours(self, target) -> dict:
-        """Counted hours per panel of a mosaic target, every panel listed."""
-        hours = {name: 0.0 for name in target.panel_names}
+    def usable(self, target, row) -> bool:
+        """Whether a run's stacked image counts toward its target (see counts)."""
+        cycle = None
+        if target is not None and target.framed:
+            try:
+                cycle = self._cycle_hours(row.get("scale") or target.mosaic_scale)
+            except Exception:
+                cycle = None
+        return counts(target, row, cycle)
+
+    def _panel_rows(self, target):
         key = base_name(target.name)
         for row in self.rows():
             panel = panel_of(row.get("name"))
-            if row["target"] != key or camera_of(row) != counted_camera(target):
-                continue
-            if panel in hours and counts(target, row):
-                hours[panel] += row["stacked"] * (row.get("exposure_s") or 0) / 3600
+            if row["target"] == key and camera_of(row) == counted_camera(target) and self.usable(target, row):
+                yield panel, row
+
+    def panel_hours(self, target) -> dict:
+        """Counted hours per panel of a mosaic target, every panel listed."""
+        hours = {name: 0.0 for name in target.panel_names}
+        for panel, row in self._panel_rows(target):
+            if panel in hours:
+                hours[panel] += run_hours(row)
         return hours
 
+    def panel_stacks(self, target) -> dict:
+        """Usable stacked images per panel of a mosaic target, every panel listed."""
+        stacks = {name: 0 for name in target.panel_names}
+        for panel, _row in self._panel_rows(target):
+            if panel in stacks:
+                stacks[panel] += 1
+        return stacks
+
     def progress(self, target) -> Progress:
-        """Totals for a target. A framed run counts when its image came out covered, or
-        with no image to judge, once it ran an hour."""
+        """Totals for a target. Only usable runs count (see counts)."""
         key = base_name(target.name)
         counted = partial = wall = stacked_s = 0.0
-        sessions = 0
+        sessions = stacks = 0
         camera = counted_camera(target)
         for row in self.rows():
             if row["target"] != key or camera_of(row) != camera:
                 continue
-            hours = row["stacked"] * (row.get("exposure_s") or 0) / 3600
+            hours = run_hours(row)
             wall += row.get("wall_s", 0)
             stacked_s += hours * 3600
             sessions += 1
-            if counts(target, row):
+            if self.usable(target, row):
                 counted += hours
+                stacks += 1
             else:
                 partial += hours
         return Progress(
             counted_hours=counted,
             partial_hours=partial,
             sessions=sessions,
+            stacks=stacks,
             wall_hours=wall / 3600,
             measured_rate=(stacked_s / wall) if wall >= 1800 else None,
         )

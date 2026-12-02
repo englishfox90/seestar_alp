@@ -36,21 +36,22 @@
       {% set t = row.target %}
       <details class="plan-target" id="target-row-{{ t.id }}"{% if not t.enabled %} data-off="1"{% endif %}>
         <summary class="plan-target__summary">
-          <span class="plan-target__name"><span class="plan-target__title">{{ t.name|e }}</span>{% if not t.enabled %} <span class="ssc-row__tag">Off</span>{% endif %}
+          <span class="plan-target__name"><span class="plan-target__title">{{ t.name|e }}</span>{% if row.status == "marked" %} <span class="ssc-row__tag">Complete</span>{% elif row.status == "met" %} <span class="ssc-row__tag">Goal met</span>{% elif not t.enabled %} <span class="ssc-row__tag">Off</span>{% endif %}
             <span class="ssc-row__sub plan-target__facts">{{ row.framing|e }}, {{ "LP filter" if t.lp_filter else "No filter" }}, {{ t.exposure_s|round(1) }} s, gain {{ t.gain|e }}{% if row.season_end %}, out of reach after about {{ row.season_end|e }}{% endif %}</span>
           </span>
           <span class="plan-target__bar">{{ ui.bar(row.percent) }}</span>
-          <span class="plan-target__have">{{ row.have }} of {{ "%g"|format(t.goal_hours) }} h{% if row.panels %} a panel{% endif %}</span>
+          <span class="plan-target__have">{{ row.have }} of {{ "%g"|format(t.goal_hours) }} h{% if row.panels %} a panel{% endif %}{% if row.stacks_short %}, {{ row.stacks }} of {{ min_stacks }} stacks{% endif %}</span>
           <span class="plan-target__priority">{{ t.priority|capitalize|e }}</span>
-          <span class="plan-target__forecast">{% if row.finish %}<span class="plan-target__forecast-word">Done </span>{{ row.finish|e }}{% else %}Not within 4 weeks{% endif %}</span>
+          <span class="plan-target__forecast">{% if row.status == "marked" %}Complete {{ row.completed|e }}{% elif row.status == "met" %}Goal met{% elif row.finish %}<span class="plan-target__forecast-word">Done </span>{{ row.finish|e }}{% else %}Not within 4 weeks{% endif %}</span>
           <span class="plan-target__chevron">{{ ui.icon("down", 16) }}</span>
         </summary>
         <form id="target-{{ t.id }}" class="plan-target__detail" method="post" action="{{ root_path }}{{ page_root }}/update">
           <input type="hidden" name="id" value="{{ t.id }}">
           <div class="plan-target__notes">
             <p class="ssc-footnote plan-target__facts-detail">{{ row.framing|e }}, {{ "LP filter" if t.lp_filter else "No filter" }}, {{ t.exposure_s|round(1) }} s, gain {{ t.gain|e }}{% if row.season_end %}, out of reach after about {{ row.season_end|e }}{% endif %}</p>
-            <p class="ssc-footnote">{% if row.panels %}Each panel wants {{ "%g"|format(t.goal_hours) }} h. {% for p in row.panels %}Panel {{ p.name }}: {{ p.have }} h{% if not loop.last %}, {% endif %}{% endfor %}. {{ row.sessions }} {{ "run" if row.sessions == 1 else "runs" }}{% else %}{{ row.have }} of {{ "%g"|format(t.goal_hours) }} h in {{ row.sessions }} {{ "run" if row.sessions == 1 else "runs" }}{% endif %}{% if row.rate %}, {{ row.rate }}% of time stacked{% endif %}</p>
-            {% if row.partial %}{{ warning(row.partial ~ " h more from framed runs too short to count") }}{% endif %}
+            <p class="ssc-footnote">{% if row.panels %}Each panel wants {{ "%g"|format(t.goal_hours) }} h. {% for p in row.panels %}Panel {{ p.name }}: {{ p.have }} h in {{ p.stacks }} {{ "stack" if p.stacks == 1 else "stacks" }}{% if not loop.last %}, {% endif %}{% endfor %}. {{ row.sessions }} {{ "run" if row.sessions == 1 else "runs" }}{% else %}{{ row.have }} of {{ "%g"|format(t.goal_hours) }} h in {{ row.stacks }} usable {{ "stack" if row.stacks == 1 else "stacks" }} of {{ row.sessions }} {{ "run" if row.sessions == 1 else "runs" }}{% endif %}{% if row.rate %}, {{ row.rate }}% of time stacked{% endif %}</p>
+            {% if row.stacks_short and not row.status %}<p class="ssc-footnote">Needs {{ min_stacks }} usable stacks{% if row.panels %} a panel{% endif %} to stack together, so it stays in the plan until it has them, whatever its hours.</p>{% endif %}
+            {% if row.partial %}{{ warning(row.partial ~ " h more from runs too short to use" ~ (": a framed run must cover the frame for a full cycle" if t.framed else "")) }}{% endif %}
             {% if row.stars %}<p class="ssc-footnote">{{ row.stars|e }}</p>{% endif %}
             {% if row.stars_copy %}<p class="ssc-footnote">A framed run too short to cover the frame leaves holes, so its RGB stars are a target of their own: the same framing with no filter and {{ "%g"|format(t.star_exposure_s) }} s subs.</p>{% endif %}
           </div>
@@ -82,6 +83,8 @@
           <div class="plan-actions plan-actions--row">
             {{ ui.button("Save", "primary", "submit") }}
             {% if row.stars_copy %}{{ ui.button("Add an RGB stars target", "secondary", "submit", 'formaction="' ~ root_path ~ page_root ~ '/stars-copy" formnovalidate') }}{% endif %}
+            {% if row.status == "marked" %}{{ ui.button("Reopen", "secondary", "submit", 'name="complete" value="0" formaction="' ~ root_path ~ page_root ~ '/complete" formnovalidate') }}
+            {% else %}{{ ui.button("Mark complete", "secondary", "submit", 'name="complete" value="1" formaction="' ~ root_path ~ page_root ~ '/complete" formnovalidate') }}{% endif %}
             {% if sky_targets is defined %}{{ ui.button("Show", "secondary", "button", 'data-sky-show="' ~ t.id ~ '"') }}{% endif %}
             {{ ui.button("Remove", "secondary", "button", 'data-open-sheet="target-remove-' ~ t.id ~ '"') }}
           </div>
@@ -89,7 +92,7 @@
       </details>
       {% endfor %}
     </div>
-    <p class="ssc-footnote">Progress counts frames actually stacked. A framed run only counts once it reaches its shortest run, because a shorter one leaves uneven coverage.</p>
+    <p class="ssc-footnote">Progress counts frames actually stacked, in runs whose stacked image is usable: a framed run once it covers the frame for one full cycle of the scope's estimate, a single frame once it stacks {{ min_stack_minutes }} min. A target is done when it reaches its goal with at least {{ min_stacks }} usable stacks, or when you mark it complete.</p>
     {% endif %}
   </section>
 

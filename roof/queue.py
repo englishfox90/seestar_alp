@@ -69,6 +69,8 @@ class Target:
     star_frames: int = DEFAULT_STAR_FRAMES
     star_exposure_s: float = DEFAULT_STAR_EXPOSURE_S
     source: str = ""
+    # Night it was marked complete: no longer planned, whatever its hours. None: open.
+    completed: str | None = None
 
     @property
     def framed(self) -> bool:

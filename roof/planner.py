@@ -424,6 +424,8 @@ def plan_night(
     for target in targets:
         if not target.enabled:
             plan.skipped[target.id] = "disabled"
+        elif getattr(target, "completed", None):
+            plan.skipped[target.id] = "marked complete"
         elif remaining.get(target.id, 0) <= 0:
             plan.skipped[target.id] = "goal reached"
         else:
@@ -537,17 +539,32 @@ def _why_not(target, masks, cfg, first_index) -> str:
     return "other targets scored higher"
 
 
+def _still_wanted(goal_left: float, stacks: int, run_hours: float) -> float:
+    """Hours still wanted: what's short of the goal, but at least one shortest run for
+    each stacked image short of MIN_STACKS, since they can't be stacked together until
+    there are that many."""
+    return max(goal_left, max(0, sessions.MIN_STACKS - stacks) * run_hours, 0.0)
+
+
 def remaining_hours(targets, log) -> dict:
     """Integration hours still wanted per target id. A mosaic's is what its panels
-    are short of their goal, added up."""
+    are short of their goal, added up. A target marked complete wants none."""
     out = {}
     for t in targets:
-        if t.mosaic:
+        if getattr(t, "completed", None):
+            out[t.id] = 0.0
+        elif t.mosaic:
+            stacks = log.panel_stacks(t)
+            per_panel = t.min_session_hours / t.panels
             out[t.id] = sum(
-                max(0.0, t.goal_hours - t.prior_hours - have) for have in log.panel_hours(t).values()
+                _still_wanted(t.goal_hours - t.prior_hours - have, stacks.get(p, 0), per_panel)
+                for p, have in log.panel_hours(t).items()
             )
         else:
-            out[t.id] = max(0.0, t.goal_hours - t.prior_hours - log.progress(t).counted_hours)
+            progress = log.progress(t)
+            out[t.id] = _still_wanted(
+                t.goal_hours - t.prior_hours - progress.counted_hours, progress.stacks, t.min_session_hours
+            )
     return out
 
 
@@ -559,7 +576,8 @@ PANEL_CATCH_UP_H = 0.5
 def panels_to_shoot(target, log) -> list[str]:
     """A mosaic's panels still short of their goal and furthest behind, in order."""
     have = {p: target.prior_hours + h for p, h in log.panel_hours(target).items()}
-    short = {p: h for p, h in have.items() if h < target.goal_hours - 1e-6}
+    stacks = log.panel_stacks(target)
+    short = {p: h for p, h in have.items() if h < target.goal_hours - 1e-6 or stacks.get(p, 0) < sessions.MIN_STACKS}
     if not short:
         return []
     least = min(short.values())
