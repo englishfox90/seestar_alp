@@ -268,3 +268,14 @@
 .ssc-row__tag[data-tag="goal-met"] { background: color-mix(in srgb, var(--ssc-orange) 18%, transparent); color: var(--ssc-orange); }
 .ssc-row__tag[data-tag="complete"] { background: color-mix(in srgb, var(--ssc-green) 18%, transparent); color: var(--ssc-green); }
 .plan-target__process { color: var(--ssc-orange); font-weight: var(--ssc-weight-strong); }
+
+/* Automation on a wide screen (2026-12-01): its sections in two balanced columns
+   across the page. The title, notices, status, targets and log span both. Columns
+   rather than a grid, so a long section (Roof safety) doesn't leave a hole beside
+   a short one. */
+@media (min-width: 1200px) {
+    .plan-column { display: block; columns: 2; column-gap: var(--ssc-gap); }
+    .plan-column > * { max-width: none; column-span: all; margin-bottom: var(--ssc-gap); }
+    .plan-column > :last-child { margin-bottom: 0; }
+    .plan-column > .plan-section:not(.plan-section--wide) { column-span: none; break-inside: avoid; }
+}

@@ -182,3 +182,13 @@
 
 #actionTab .nav-link { background: none; color: var(--ssc-text-2); }
 #actionTab .nav-link.active { background: var(--ssc-fill-2); color: var(--ssc-text-1); font-weight: var(--ssc-weight-strong); }
+
+/* Wide screens (2026-12-01, amends DESIGN.md T3's single 640 column): a page that is
+   one form with a sticky Save bar stays one column, centred; a page of separate
+   panels (data-layout="panels") uses two columns across the page. */
+@media (min-width: 1200px) {
+    .s-head, .s-column { margin-inline: auto; }
+    .s-page[data-layout="panels"] .s-head { max-width: none; }
+    .s-page[data-layout="panels"] .s-column { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; max-width: none; }
+    .s-page[data-layout="panels"] .s-column > :is(.ssc-notice, .s-auth, .s-version, .s-saved) { grid-column: 1 / -1; }
+}

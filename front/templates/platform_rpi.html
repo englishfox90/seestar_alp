@@ -3,6 +3,8 @@
 {% import 'ssc/ui.html' as ui %}
 
 {% block title %}Raspberry Pi{% endblock %}
+{# Separate panels: two columns on a wide screen (settings.css). #}
+{% block page_attrs %} data-layout="panels"{% endblock %}
 
 {% macro action_form(command, label, action) -%}
 <form method="post" action="{{ action }}">

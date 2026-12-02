@@ -2,6 +2,8 @@
 {% import 'ssc/form.html' as form %}
 
 {% block title %}Support{% endblock %}
+{# Separate panels: two columns on a wide screen (settings.css). #}
+{% block page_attrs %} data-layout="panels"{% endblock %}
 
 {% macro link_group(title, note="") -%}
 <section class="ssc-form-group">
