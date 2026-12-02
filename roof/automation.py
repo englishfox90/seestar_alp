@@ -1216,6 +1216,8 @@ class RoofAutomation:
         if self._session_log is None or now - self._coverage_at < COVERAGE_REVIEW_S:
             return
         self._coverage_at = now
+        self._session_log.max_dropped = s.cloud_max_dropped
+        folder = None
         try:
             folder = self._stacks_folder() if self._stacks_folder else None
             judged = self._session_log.review(s.discord_image_dir, now, folder=folder)
@@ -1223,6 +1225,26 @@ class RoofAutomation:
                 self._log(f"judged {judged} framed run(s) by their saved image")
         except Exception as e:
             self._logger.warning("could not check a stack's coverage: %s", e)
+        self._reject_stacks(s, now, folder)
+
+    def _reject_stacks(self, s, now, folder):
+        """Move unusable runs' stacks out of the share and mirror. Bookkeeping, never fatal."""
+        if not s.reject_stacks or not s.discord_image_dir or _target_queue is None:
+            return
+        if (folder or roof_alerts.folder_state(s.discord_image_dir)) != "ok":
+            return  # with the share unmounted, nothing can be found or moved
+        try:
+            from roof import rejects
+
+            done = rejects.reject(
+                self._session_log, _target_queue.all(), s.discord_image_dir, s.rejected_dir,
+                s.mirror_dir, s.mirror_rejected_dir, now,
+            )
+            for item in done:
+                if item["moved"]:
+                    self._log(f"moved {item['row'].get('name')} {item['row'].get('night')} stack to Rejected: {item['reason']}")
+        except Exception as e:
+            self._logger.warning("could not move rejected stacks: %s", e)
 
     def _learn_framing_estimate(self, state):
         # Only while stacking, when the firmware's setting is this target's framing.

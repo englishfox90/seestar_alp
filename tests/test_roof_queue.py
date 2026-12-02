@@ -1198,7 +1198,7 @@ def test_goal_text_leaves_out_framed_runs_with_holes(tmp_path):
     log.observe(stacking(stacked=180, lapse=3600, exposure=20, scale=1.7), "n", 10000)
     log.observe(ScopeState(), "n", 10010)
     log.review("share", 11000, folder="ok", find=lambda d, n, e: "/x/s.jpg", measure=lambda p: 0.8)
-    assert dash.goal_text(framed(goal_hours=15.0), log) == "0.0 of 15 h, plus 1.0 h not counted, runs too short to use"
+    assert dash.goal_text(framed(goal_hours=15.0), log) == "0.0 of 15 h, plus 1.0 h not counted, runs not usable"
     assert dash.goal_text(framed(goal_hours=15.0, prior_hours=2.0), log).startswith("2.0 of 15 h")
 
 

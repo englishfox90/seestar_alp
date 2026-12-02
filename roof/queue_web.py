@@ -117,6 +117,7 @@ def _context() -> dict:
         "typical_open": round(settings.typical_open_chance * 100),
         "min_stacks": MIN_STACKS,
         "min_stack_minutes": round(MIN_STACK_HOURS * 60),
+        "cloud_percent": round(settings.cloud_max_dropped * 100),
     }
     if not (settings.lat or settings.lon):
         context["site_known"] = False
@@ -164,6 +165,16 @@ def _context() -> dict:
                 "percent": 100 if target.completed else percent,
                 "sessions": progress.sessions,
                 "stacks": stacks,
+                "unusable": [
+                    {
+                        "night": _night_label(r.get("night", "")) if r.get("night") else "",
+                        "hours": round(r["stacked"] * (r.get("exposure_s") or 0) / 3600, 2),
+                        "reason": log.reason(target, r),
+                        "moved": bool((r.get("rejected") or {}).get("files")),
+                    }
+                    for r in log.target_rows(target)
+                    if log.reason(target, r)
+                ],
                 "stacks_short": stacks < MIN_STACKS,
                 # "marked": marked complete by hand; "met": hours and stacks both reached.
                 "status": "marked" if target.completed else "met" if met else None,

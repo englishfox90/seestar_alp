@@ -96,6 +96,9 @@ discord_enabled = false # post the night's imaging events to Discord; also the p
 discord_muted = []
 site_building = 0       # Starfront building number, for its public roof state and camera; 0 is off
 discord_image_dir = ""  # the scope's MyWorks folder, for stacked-image alerts; "" is off
+cloud_max_dropped = 0.35  # a run dropping more than this share of frames was clouded and doesn't count; 0 is off
+reject_stacks = true      # move unusable runs' stacks out of MyWorks to a Rejected folder beside it, so they aren't synced
+mirror_dir = ""           # a local mirror of MyWorks; already-copied rejects move to "<mirror_dir> Rejected"
 
 [logging]
 log_level = 'INFO'   #'WARN' only if trouble    #'INFO' to output more logging      #'DEBUG' still more output

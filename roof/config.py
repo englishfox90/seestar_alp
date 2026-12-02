@@ -62,6 +62,17 @@ class Settings:
     # Where the scope's share keeps its stacks (its MyWorks folder), for the Stacked
     # image alert and for judging framed mosaics. Empty turns both off.
     discord_image_dir: str = ""
+    # A run that drops more than this share of its frames was imaged through cloud,
+    # and its stack doesn't count. 0 turns the check off.
+    cloud_max_dropped: float = 0.35
+    # Move the stacks of runs graded unusable out of the share's MyWorks folder, so the
+    # mirror never copies them. Moved, never deleted: to rejected_dir (default: a
+    # Rejected folder beside MyWorks), and out of mirror_dir, if set, to
+    # mirror_rejected_dir (default: mirror_dir with " Rejected" on the end).
+    reject_stacks: bool = True
+    rejected_dir: str = ""
+    mirror_dir: str = ""
+    mirror_rejected_dir: str = ""
     # Chance the roof is open on a night no forecast covers, for the Plan page.
     # A starting guess; tune it once the roof record covers a season.
     typical_open_chance: float = 0.5
@@ -124,6 +135,11 @@ def load() -> Settings:
         site_building=_number("site_building", Settings.site_building, int),
         typical_open_chance=min(1.0, max(0.0, _number("typical_open_chance", Settings.typical_open_chance))),
         discord_image_dir=os.path.expanduser(str(get("discord_image_dir", Settings.discord_image_dir))),
+        cloud_max_dropped=min(1.0, max(0.0, _number("cloud_max_dropped", Settings.cloud_max_dropped))),
+        reject_stacks=get("reject_stacks", True) is not False,
+        rejected_dir=os.path.expanduser(str(get("rejected_dir", ""))),
+        mirror_dir=os.path.expanduser(str(get("mirror_dir", ""))),
+        mirror_rejected_dir=os.path.expanduser(str(get("mirror_rejected_dir", ""))),
         lat=_site()[0],
         lon=_site()[1],
     )

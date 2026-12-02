@@ -148,7 +148,7 @@ def goal_text(target, log) -> str:
     if not target.mosaic and 0 < progress.stacks < MIN_STACKS:
         text += f", {progress.stacks} of {MIN_STACKS} stacks"
     if progress.partial_hours >= 0.05:
-        text += f", plus {progress.partial_hours:.1f} h not counted, runs too short to use"
+        text += f", plus {progress.partial_hours:.1f} h not counted, runs not usable"
     return text
 
 

@@ -457,7 +457,7 @@ def test_summary_marks_a_framed_run_with_holes_as_not_counted_toward_the_goal(tm
     assert entry["hours"] == 1.0
     assert entry["hours_not_counted"] == 1.0
     assert entry["goal"]["have_hours"] == 0.0
-    assert entry["goal"]["text"] == "0.0 of 8 h, plus 1.0 h not counted, runs too short to use"
+    assert entry["goal"]["text"] == "0.0 of 8 h, plus 1.0 h not counted, runs not usable"
 
 
 def test_summary_invents_no_hours_for_a_run_with_no_exposure_known(tmp_path):

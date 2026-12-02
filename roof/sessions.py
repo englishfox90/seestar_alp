@@ -34,6 +34,12 @@ UNJUDGED_MIN_S = 3600
 # 2026-11-19 a 27 min Sh2-171 run of a 1.025 h framing came out 1% black. The slack
 # lets a run that stopped on the dot count.
 CYCLE_SLACK = 0.95
+# A run that drops more than this share of its frames was imaged through cloud. The
+# [roof] cloud_max_dropped setting overrides it. Measured on 2026-12-01: clear runs drop
+# 0-15%, the clouded Ngc 7000 of 2026-11-23 dropped 44%. Runs of fewer frames than
+# CLOUD_MIN_FRAMES aren't judged on it.
+CLOUD_MAX_DROPPED = 0.35
+CLOUD_MIN_FRAMES = 20
 # A single frame stacked for less than this is too thin to add to the others.
 MIN_STACK_HOURS = 0.25
 # Stacked images a target needs before they can be stacked together.
@@ -68,20 +74,39 @@ def run_hours(row) -> float:
     return row.get("stacked", 0) * (row.get("exposure_s") or 0) / 3600
 
 
-def counts(target, row, cycle_hours: float | None = None) -> bool:
-    """Whether a run's stacked image is usable toward its target's goal.
+def dropped_share(row) -> float:
+    stacked, dropped = row.get("stacked", 0), row.get("dropped") or 0
+    return dropped / (stacked + dropped) if stacked + dropped else 0.0
 
-    A single frame's is once it stacked MIN_STACK_HOURS. A framed run's is when its saved
-    image came out covered (with no image judged, once it ran an hour) and it ran one
-    full cycle of its framing, ``cycle_hours``, when the scope has estimated one."""
-    if target is None or not target.framed:
-        return run_hours(row) >= MIN_STACK_HOURS - 1e-9
-    if cycle_hours and row.get("wall_s", 0) < cycle_hours * 3600 * CYCLE_SLACK:
-        return False
+
+def unusable_reason(target, row, cycle_hours: float | None = None, max_dropped: float = CLOUD_MAX_DROPPED) -> str | None:
+    """Why a run's stacked image can't be used toward its target's goal, or None if it can.
+
+    Any run that dropped more than ``max_dropped`` of its frames was clouded. A single
+    frame's needs MIN_STACK_HOURS stacked. A framed run's must be covered (with no image
+    judged, once it ran an hour) and have run one full cycle of its framing,
+    ``cycle_hours``, when the scope has estimated one."""
+    if target is None:
+        return None
+    frames = row.get("stacked", 0) + (row.get("dropped") or 0)
+    if max_dropped and frames >= CLOUD_MIN_FRAMES and dropped_share(row) > max_dropped:
+        return f"cloudy, {dropped_share(row):.0%} of frames dropped"
+    if not target.framed:
+        if run_hours(row) < MIN_STACK_HOURS - 1e-9:
+            return f"too thin, {run_hours(row) * 60:.0f} min stacked"
+        return None
+    wall_h = row.get("wall_s", 0) / 3600
+    if cycle_hours and wall_h < cycle_hours * CYCLE_SLACK:
+        return f"short of a full cycle, {wall_h:.2f} of {cycle_hours:g} h"
     covered = row.get("covered")
     if covered is None:
-        return row.get("wall_s", 0) >= UNJUDGED_MIN_S
-    return bool(covered)
+        return None if wall_h * 3600 >= UNJUDGED_MIN_S else "under an hour with no image to judge"
+    return None if covered else f"holes in the framing, {row.get('black', 0):.0%} black"
+
+
+def counts(target, row, cycle_hours: float | None = None, max_dropped: float = CLOUD_MAX_DROPPED) -> bool:
+    """Whether a run's stacked image is usable toward its target's goal (see unusable_reason)."""
+    return unusable_reason(target, row, cycle_hours, max_dropped) is None
 
 
 @dataclass(frozen=True)
@@ -104,6 +129,8 @@ class SessionLog:
 
             cycle_hours = FramingEstimates(os.path.join(os.path.dirname(path) or ".", "roof_framing.json")).hours
         self._cycle_hours = cycle_hours
+        # The automation sets this from [roof] cloud_max_dropped each tick.
+        self.max_dropped = CLOUD_MAX_DROPPED
         self._lock = threading.Lock()
         self._rows = self._read()
         self._dirty_since = None
@@ -266,15 +293,35 @@ class SessionLog:
                 self._save()
         return judged
 
-    def usable(self, target, row) -> bool:
-        """Whether a run's stacked image counts toward its target (see counts)."""
+    def reason(self, target, row) -> str | None:
+        """Why a run's stacked image doesn't count toward its target, or None if it does."""
         cycle = None
         if target is not None and target.framed:
             try:
                 cycle = self._cycle_hours(row.get("scale") or target.mosaic_scale)
             except Exception:
                 cycle = None
-        return counts(target, row, cycle)
+        return unusable_reason(target, row, cycle, self.max_dropped)
+
+    def usable(self, target, row) -> bool:
+        """Whether a run's stacked image counts toward its target (see unusable_reason)."""
+        return self.reason(target, row) is None
+
+    def target_rows(self, target) -> list[dict]:
+        """A target's runs on the camera that counts for it, oldest first."""
+        key, camera = base_name(target.name), counted_camera(target)
+        rows = [r for r in self.rows() if r["target"] == key and camera_of(r) == camera]
+        return sorted(rows, key=lambda r: r["started"])
+
+    def mark(self, row, **changes) -> bool:
+        """Set fields on the logged run ``row`` (a copy from rows()) and save. False if gone."""
+        with self._lock:
+            for r in self._rows:
+                if r.get("started") == row.get("started") and r.get("name") == row.get("name") and camera_of(r) == camera_of(row):
+                    r.update(changes)
+                    self._save()
+                    return True
+        return False
 
     def _panel_rows(self, target):
         key = base_name(target.name)
