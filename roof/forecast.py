@@ -453,7 +453,20 @@ def open_chance(settings, tz, now=None, csc_rows=None, meteo_rows=None):
         trust = 1.0 if lead <= TRUST_FULL_S else max(0.0, 1 - (lead - TRUST_FULL_S) / (TRUST_NONE_S - TRUST_FULL_S))
         return trust * forecast + (1 - trust) * typical
 
+    def staying_open(when: float) -> float:
+        """Chance the roof stays open through an hour, for how long it's expected to
+        stay open (planner.plan_night). Only a forecast says so: the typical chance is
+        whether a night opens at all, not hour by hour, so where it stands in an hour
+        is taken to stay open."""
+        forecast = rated.get(int(when // 3600))
+        if forecast is None:
+            return 1.0
+        lead = when - now
+        trust = 1.0 if lead <= TRUST_FULL_S else max(0.0, 1 - (lead - TRUST_FULL_S) / (TRUST_NONE_S - TRUST_FULL_S))
+        return trust * forecast + (1 - trust)
+
     chance.forecast_until = max(rated) * 3600 + 3600 if rated else None
+    chance.staying_open = staying_open
     return chance
 
 

@@ -201,6 +201,34 @@ def test_a_maybe_night_is_expected_to_stack_less():
     )
 
 
+def test_a_run_longer_than_the_roof_is_expected_open_gives_way_to_a_short_one():
+    long = framed("Long", ra=4.0, dec=36.4, priority="high", goal_hours=20.0)
+    short = single("Short", ra=4.0, dec=36.4, min_session_hours=0.5, goal_hours=20.0)
+    clear = plan_night([long, short], remaining(long, short), NIGHT, CFG)
+    assert clear.blocks[0].target is long
+    maybe = plan_night([long, short], remaining(long, short), NIGHT, CFG, open_chance=lambda t: 0.5)
+    assert maybe.blocks[0].target is short
+    assert maybe.skipped[long.id].startswith("roof expected open only")
+
+
+def test_a_typical_chance_doesnt_shorten_the_roofs_expected_opening():
+    long = framed("Long", ra=4.0, dec=36.4, priority="high", goal_hours=20.0)
+    short = single("Short", ra=4.0, dec=36.4, min_session_hours=0.5, goal_hours=20.0)
+
+    def typical(t):
+        return 0.5
+
+    typical.staying_open = lambda t: 1.0
+    plan = plan_night([long, short], remaining(long, short), NIGHT, CFG, open_chance=typical)
+    assert plan.blocks[0].target is long
+
+
+def test_roof_shortfall_is_the_share_past_the_expected_opening():
+    assert planner.roof_shortfall(4 * 3600, 2 * 3600) == pytest.approx(0.5)
+    assert planner.roof_shortfall(3600, 2 * 3600) == 0.0
+    assert planner.roof_shortfall(0, 0) == 0.0
+
+
 def test_a_closed_roof_is_the_reason_given():
     target = single()
     plan = plan_night([target], remaining(target), NIGHT, CFG, open_chance=lambda t: 0.0)

@@ -157,6 +157,17 @@ def test_open_chance_trusts_the_forecast_near_and_the_typical_night_far():
     assert chance.forecast_until == (hours[-1] + 1) * 3600
 
 
+def test_only_the_forecast_says_how_long_the_roof_stays_open():
+    now = at("2026-11-14T12:00")
+    hours = range(int(now // 3600), int(now // 3600) + 16 * 24)
+    closed = [{"at": float(h * 3600), **meteo(cloud=100)} for h in hours]
+    chance = f.open_chance(SITE, TZ, now, csc_rows=[], meteo_rows=closed)
+    assert chance.staying_open(now + 86400) == pytest.approx(f.OPEN_CHANCE[f.CLOSED])
+    # Far out, and past the forecast, the typical chance is whole nights: it stays open.
+    assert chance.staying_open(now + 12 * 86400) == pytest.approx(1.0)
+    assert chance.staying_open(now + 20 * 86400) == 1.0
+
+
 def test_open_chance_without_a_forecast_is_the_typical_night():
     chance = f.open_chance(SITE, TZ, at("2026-11-14T20:00"))
     assert chance(at("2026-11-14T22:00")) == SITE.typical_open_chance

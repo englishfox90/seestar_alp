@@ -56,6 +56,10 @@ class PlanConfig:
     # Season pressure: the wall time a target still needs against what's left of its
     # season. A target about to drop out of reach for the year scores up to this.
     weight_season: float = 1.5
+    # Roof window: how far a block's run outlasts the time the roof is expected to stay
+    # open from its start. A run twice as long as that loses half this; on a clear
+    # forecast nothing is lost.
+    weight_roof_window: float = 1.5
     # Chance a night is open, for judging how much of a season is really usable.
     typical_open_chance: float = 0.5
     # The telescope's (RA, Dec) field in degrees, for how far a mosaic's panels spread.
@@ -420,6 +424,23 @@ def plan_night(
         moon_percent=night.moon_percent,
         open_chance=sum(chance) / len(chance) if chance else 0.0,
     )
+    # Expected seconds the roof stays open from a step, running on: each 5 min step it
+    # stays open with its hour's chance spread over the hour. ``open_chance.staying_open``
+    # gives that chance where it differs (see forecast.open_chance). Prefix sums make
+    # any span a subtraction.
+    staying = getattr(open_chance, "staying_open", None)
+    keep = chance if staying is None else [max(0.0, min(1.0, staying(t))) for t in night.times]
+    log_keep = [0.0]
+    for c in keep:
+        log_keep.append(log_keep[-1] + math.log(max(c, 1e-3)) * STEP_S / 3600)
+    kept = [0.0]
+    for value in log_keep[1:]:
+        kept.append(kept[-1] + math.exp(value))
+
+    def expected_open_s(i: int, steps: int) -> float:
+        end = min(len(keep), i + steps)
+        return (kept[end] - kept[i]) * math.exp(-log_keep[i]) * STEP_S
+
     masks, active = {}, []
     for target in targets:
         if not target.enabled:
@@ -447,7 +468,7 @@ def plan_night(
     first_index = index
     previous = None
     while index < len(night.times) and active:
-        best, best_score, best_choice = None, -1.0, None
+        best, best_score, best_choice = None, -math.inf, None
         for target in active:
             if remaining[target.id] <= 0:
                 continue
@@ -472,6 +493,11 @@ def plan_night(
                     continue
             score = _score(target, remaining, cfg, night, index, run_s, continuing, available)
             score += cfg.weight_season * pressure.get(target.id, 0.0)
+            if not continuing:
+                # A run that outlasts the roof's expected opening is likely cut short.
+                wall_s = overhead + length
+                open_s = expected_open_s(index, math.ceil(wall_s / STEP_S))
+                score -= cfg.weight_roof_window * roof_shortfall(wall_s, open_s)
             if score > best_score:
                 best, best_score, best_choice = target, score, (overhead, length)
         if best is None:
@@ -497,8 +523,15 @@ def plan_night(
     planned = {b.target.id for b in plan.blocks}
     for target in active:
         if target.id not in planned:
-            plan.skipped[target.id] = _why_not(target, masks[target.id], cfg, first_index)
+            plan.skipped[target.id] = _why_not(target, masks[target.id], cfg, first_index, expected_open_s)
     return plan
+
+
+def roof_shortfall(wall_s: float, open_s: float) -> float:
+    """Share of a run expected to fall after the roof closes, 0 to 1."""
+    if wall_s <= 0:
+        return 0.0
+    return max(0.0, min(1.0, 1 - open_s / wall_s))
 
 
 def _score(target, remaining, cfg, night, index, run_s, continuing, available) -> float:
@@ -520,7 +553,7 @@ def _score(target, remaining, cfg, night, index, run_s, continuing, available) -
     return score
 
 
-def _why_not(target, masks, cfg, first_index) -> str:
+def _why_not(target, masks, cfg, first_index, expected_open_s=None) -> str:
     """Why a target got no time, judged on what's left of the night."""
     high, clear, usable = (m[first_index:] for m in masks)
     if not any(high):
@@ -536,6 +569,16 @@ def _why_not(target, masks, cfg, first_index) -> str:
             f"longest usable window {_hours(max(longest, 0))} is under its "
             f"{target.min_session_hours:g} h {kind}"
         )
+    if expected_open_s is not None:
+        wall_s = target.min_session_hours * 3600 + switch_overhead(target, cfg)
+        steps = math.ceil(wall_s / STEP_S)
+        best = max(
+            (expected_open_s(first_index + i, steps) for i, ok in enumerate(usable) if ok),
+            default=0.0,
+        )
+        if roof_shortfall(wall_s, best) >= 0.25:
+            kind = "framed run" if target.framed else "session"
+            return f"roof expected open only {_hours(best)} at a time, under its {target.min_session_hours:g} h {kind}"
     return "other targets scored higher"
 
 
