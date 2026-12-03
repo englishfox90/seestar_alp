@@ -1,3 +1,4 @@
+import copy
 import logging
 import sys
 from pathlib import Path
@@ -31,6 +32,11 @@ def _keep_roof_automation_off_live_state(tmp_path_factory, monkeypatch):
 
     base = tmp_path_factory.mktemp("device")
     monkeypatch.setattr(Config, "path_to_dat", str(base / "config.toml"))
+    # The settings page writes frame-saving choices back into Config; keep that
+    # from leaking between tests.
+    monkeypatch.setattr(Config, "_dict", copy.deepcopy(Config._dict))
+    monkeypatch.setattr(Config, "init_save_good_frames", Config.init_save_good_frames)
+    monkeypatch.setattr(Config, "init_save_all_frames", Config.init_save_all_frames)
     monkeypatch.setattr(automation, "_instance", None)
     monkeypatch.setattr(automation, "_target_queue", None, raising=False)
 

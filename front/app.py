@@ -4278,6 +4278,29 @@ class SettingsResource(BaseResource):
                     return out, True
             return last_output, False
 
+        def _persist_save_frame_settings(stack_settings):
+            # The scope gets [seestar_initialization] save_good_frames /
+            # save_all_frames on every connect, so a change made here that isn't
+            # written back to config.toml is silently undone at the next
+            # reconnect or restart.
+            changed = False
+            for setting_key, attr, toml_key in (
+                ("save_discrete_ok_frame", "init_save_good_frames", "save_good_frames"),
+                ("save_discrete_frame", "init_save_all_frames", "save_all_frames"),
+            ):
+                if setting_key not in stack_settings:
+                    continue
+                value = bool(stack_settings[setting_key])
+                if getattr(Config, attr) != value:
+                    setattr(Config, attr, value)
+                    Config.set_toml("seestar_initialization", toml_key, value)
+                    changed = True
+            if changed:
+                try:
+                    Config.save_toml()
+                except Exception as e:
+                    logger.warning(f"Could not save frame-saving settings to config: {e}")
+
         def _try_method_sync_variants(method_variants):
             last_output = {"ErrorNumber": 1, "ErrorMessage": "No variants attempted"}
             for method_name, params in method_variants:
@@ -4540,6 +4563,8 @@ class SettingsResource(BaseResource):
             stack_settings_output, stack_settings_success = _try_method_sync_variants(
                 method_variants
             )
+            if stack_settings_success:
+                _persist_save_frame_settings(FormattedNewStackSettings)
 
         # The MAIN settings bundle (focal_pos, exp_ms, ...) must be judged with
         # the inner-code-aware helper, not just ErrorNumber: the firmware returns

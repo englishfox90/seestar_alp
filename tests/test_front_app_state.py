@@ -4188,3 +4188,76 @@ def test_comet_search_missing_param_is_404_not_500(monkeypatch):
     r = client.simulate_get("/getcomet")  # no cometname param
 
     assert r.status_code == 404
+
+
+def _post_save_frames(monkeypatch, ok_frame, all_frame, stack_ok=True):
+    class DummyReq:
+        def __init__(self):
+            self.media = {
+                "stack_lenhance": "false",
+                "stack_dither_pix": "50",
+                "stack_dither_interval": "10",
+                "stack_dither_enable": "true",
+                "exp_ms_stack_l": "30000",
+                "exp_ms_continuous": "500",
+                "focal_pos": "1250",
+                "auto_power_off": "false",
+                "auto_3ppa_calib": "true",
+                "frame_calib": "true",
+                "plan_target_af": "true",
+                "viewplan_gohome": "true",
+                "expert_mode": "true",
+                "stack_brightness": "0",
+                "stack_contrast": "0",
+                "stack_saturation": "0",
+                "stack_dbe_enable": "false",
+                "stack_cont_capt": "false",
+                "stack_drizzle2x": "true",
+                "save_discrete_frame": all_frame,
+                "save_discrete_ok_frame": ok_frame,
+                "light_duration_min": "-1",
+                "stack_capt_type": "stack",
+                "stack_capt_num": "50",
+                "heater_enable": "false",
+                "dark_mode": "false",
+            }
+
+    def fake_do_action_device(action, dev_num, parameters, is_schedule=False):
+        params = parameters.get("params", {})
+        if not stack_ok and "save_discrete_ok_frame" in str(params):
+            return {"ErrorNumber": 0, "Value": {"code": 109, "error": "unexpected param"}}
+        return {"ErrorNumber": 0, "Value": {"code": 0}}
+
+    monkeypatch.setattr(front_app, "get_firmware_ver_int", lambda _tid: 3003)
+    monkeypatch.setattr(front_app, "get_device_model", lambda _tid: "Seestar S30 Pro")
+    monkeypatch.setattr(front_app, "do_action_device", fake_do_action_device)
+    monkeypatch.setattr(
+        front_app.SettingsResource,
+        "render_settings",
+        staticmethod(lambda *_a: None),
+    )
+    front_app.SettingsResource().on_post(DummyReq(), object(), 1)
+
+
+def test_settings_post_writes_frame_saving_back_to_config(monkeypatch):
+    # Connect-time init re-sends [seestar_initialization] save_good_frames, so
+    # turning subs on from the Settings page must also land in config.toml.
+    monkeypatch.setattr(Config, "init_save_good_frames", False)
+    monkeypatch.setattr(Config, "init_save_all_frames", False)
+
+    _post_save_frames(monkeypatch, "true", "false")
+
+    assert Config.init_save_good_frames is True
+    assert Config.init_save_all_frames is False
+    saved = Path(Config.path_to_dat).read_text()
+    assert "save_good_frames = true" in saved
+    assert "save_all_frames = false" in saved
+
+
+def test_settings_post_leaves_config_alone_when_scope_rejects(monkeypatch):
+    monkeypatch.setattr(Config, "init_save_good_frames", False)
+
+    _post_save_frames(monkeypatch, "true", "false", stack_ok=False)
+
+    assert Config.init_save_good_frames is False
+    assert not Path(Config.path_to_dat).exists()
