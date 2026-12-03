@@ -59,6 +59,9 @@ DEW_WARN_S = 15 * 60
 BRIEFING_LATE_S = 3600  # after dark, a briefing this late is still worth posting
 NIGHT_ALARMS_KEPT = 20
 FOLDER_CHECK_S = 300  # how often to look whether the MyWorks folder is connected
+# The folder must stay away this long before it's reported: a scope reboot drops the
+# share for a few minutes, and it's mounted again on the next check or two.
+FOLDER_ALERT_AFTER_S = 15 * 60
 FIELDS_MAX = 25  # Discord's limit per embed
 LOST_CONTACT_S = 120
 REPEAT_ALARM_S = 900
@@ -238,25 +241,92 @@ def _scope_host() -> str:
         return ""
 
 
+def _share_of(directory: str) -> tuple[str, str] | None:
+    """(share name, path inside it) for a folder on a mounted share, /Volumes/<share>/...;
+    None for any other folder."""
+    parts = os.path.expanduser(directory or "").split(os.sep)
+    if len(parts) < 3 or parts[0] or parts[1] != "Volumes" or not parts[2]:
+        return None
+    return parts[2], os.sep.join(parts[3:])
+
+
+_SMB_MOUNT = re.compile(r"^//(?:[^@\s]*@)?([^/\s]+)/(\S+) on (.+) \(smbfs(.*)\)$")
+
+
+def _mounts(run=subprocess.run) -> str:
+    try:
+        return run(["/sbin/mount"], capture_output=True, text=True, timeout=10).stdout or ""
+    except Exception:
+        return ""
+
+
+def share_mounts(share: str, address: str, mounts: str) -> list[tuple[str, bool]]:
+    """Where a share of the scope is mounted, from ``mount``'s output:
+    [(mount point, read only)]."""
+    found = []
+    for line in mounts.splitlines():
+        m = _SMB_MOUNT.match(line.strip())
+        if m and m.group(1).lower() == address.lower() and urllib.parse.unquote(m.group(2)) == share:
+            found.append((m.group(3), "read-only" in m.group(4)))
+    return found
+
+
+def share_elsewhere(directory: str, run=subprocess.run, host=_scope_host) -> str | None:
+    """The folder on the scope's share mounted somewhere other than /Volumes, when it
+    isn't at its own path. Another app can mount the share first: on 2026-12-02 NINA
+    Data Sync had it under its own folder, and macOS mounts a share only once."""
+    where = _share_of(directory)
+    address = host() if where else ""
+    if not where or not address or os.path.isdir(os.path.expanduser(directory)):
+        return None
+    share, inside = where
+    for point, _ in share_mounts(share, address, _mounts(run)):
+        if point != os.path.join("/Volumes", share):
+            path = os.path.join(point, inside) if inside else point
+            if os.path.isdir(path):
+                return path
+    return None
+
+
+def stacks_dir(directory: str) -> str:
+    """The MyWorks folder where it can be read: its own path, or the same share
+    mounted elsewhere (see share_elsewhere)."""
+    try:
+        return share_elsewhere(directory) or directory
+    except Exception:
+        return directory
+
+
 def remount_share(directory: str, run=subprocess.run, host=_scope_host) -> bool:
     """Mount the scope's share again, as guest, when the folder lives on one
     (/Volumes/<share>/...). True if the folder is there afterwards.
 
     The share drops whenever the scope reboots and nothing mounted it again: after
-    the stuck-solver reboot on 2026-11-28 MyWorks was gone for two nights.
+    the stuck-solver reboot on 2026-11-28 MyWorks was gone for two nights. When another
+    app has it mounted elsewhere, macOS won't mount it a second time, so that mount is
+    let go first, unless it's busy; NINA Data Sync also reads it from /Volumes.
     """
-    parts = os.path.expanduser(directory or "").split(os.sep)
-    if sys.platform != "darwin" or len(parts) < 3 or parts[0] or parts[1] != "Volumes" or not parts[2]:
+    where = _share_of(directory)
+    if sys.platform != "darwin" or not where:
         return False
     address = host()
     if not address:
         return False
-    url = f"smb://guest:@{address}/{urllib.parse.quote(parts[2])}"
-    logging.getLogger("roof").info("the MyWorks folder isn't there; mounting %s again", url.replace("guest:@", ""))
+    log = logging.getLogger("roof")
+    share = where[0]
+    url = f"smb://guest:@{address}/{urllib.parse.quote(share)}"
+    for point, _ in share_mounts(share, address, _mounts(run)):
+        if point != os.path.join("/Volumes", share):
+            log.info("the scope's share is mounted at %s; moving it to /Volumes", point)
+            try:
+                run(["/usr/sbin/diskutil", "unmount", point], capture_output=True, timeout=30)
+            except Exception as e:
+                log.info("  letting it go failed: %s", e)
+    log.info("the MyWorks folder isn't there; mounting %s again", url.replace("guest:@", ""))
     try:
         run(["osascript", "-e", f'mount volume "{url}"'], capture_output=True, timeout=60)
     except Exception as e:
-        logging.getLogger("roof").info("  mounting the share failed: %s", e)
+        log.info("  mounting the share failed: %s", e)
         return False
     return os.path.isdir(os.path.expanduser(directory))
 
@@ -266,13 +336,24 @@ class FolderWatch:
     ``every_s``, so a share that stops answering can't hold up the automation loop.
 
     ``state()`` returns at once with the last answer: "unknown" until the first check.
+    ``path()`` is where the folder was last found: its own path, or the same share
+    mounted elsewhere (``elsewhere``, see share_elsewhere).
     """
 
     def __init__(
-        self, directory, every_s=FOLDER_CHECK_S, clock=time.time, check=folder_state, run=None, remount=None
+        self,
+        directory,
+        every_s=FOLDER_CHECK_S,
+        clock=time.time,
+        check=folder_state,
+        run=None,
+        remount=None,
+        elsewhere=None,
     ):
         self._directory = directory  # -> the configured folder, or ""
         self._remount = remount  # (folder) -> True if it's back; tried when it's missing
+        self._elsewhere = elsewhere  # (folder) -> the same folder mounted elsewhere, or None
+        self._path = None
         self._remounted_at = None
         self._every_s = every_s
         self._clock = clock
@@ -299,6 +380,13 @@ class FolderWatch:
                 self._run(lambda: self._refresh(directory))
             return self._state
 
+    def path(self) -> str:
+        directory = self._directory()
+        with self._lock:
+            if self._path and directory == self._checked_for:
+                return self._path
+        return directory
+
     def _refresh(self, directory):
         try:
             state = self._check(directory)
@@ -316,10 +404,18 @@ class FolderWatch:
                     state = self._check(directory)
             except Exception:
                 pass
+        path = directory
+        if state == "missing" and self._elsewhere:
+            try:
+                other = self._elsewhere(directory)
+                if other and self._check(other) == "ok":
+                    state, path = "ok", other
+            except Exception:
+                pass
         with self._lock:
             self._checking = False
             if directory == self._checked_for:
-                self._state, self._checked_at = state, self._clock()
+                self._state, self._checked_at, self._path = state, self._clock(), path
 
 
 def find_stack(directory: str, name: str, since: float) -> str | None:
@@ -603,6 +699,9 @@ class NightAlerts:
         # -> the MyWorks folder's state; see FolderWatch. Checked off this thread.
         self._folder = folder or FolderWatch(self._image_dir)
         self._folder_sent = False
+        self._folder_gone_at = None  # when the folder was first seen away, this time
+        # Stack pictures whose folder wasn't connected: sent once it's back.
+        self._held_photos = []
         # Builders for the two long posts: (night, now, health) -> message or None, and
         # (night state, now, health) -> message or None. See roof.night_brief.
         self._briefing = briefing
@@ -770,6 +869,7 @@ class NightAlerts:
                 self._health, self._health_at = state.health, now
                 self._watch_health(state.health)
             self._maybe_brief(night, now, dark_start)
+            self._send_held_photos()
             stacking = (
                 state.view_state == "working" and state.view_stage == "Stack" and state.stacked > 0
             )
@@ -875,14 +975,21 @@ class NightAlerts:
         directory = self._image_dir()
         if not target.frames or self._dry_run or not directory or "stack_image" in self._muted():
             return
+        title, text = f"Stacked: {target.name}", f"{target.summary()}."
         if self._folder.state() in ("missing", "empty"):
-            self._logger.info("Discord: no stack picture for %s: the MyWorks folder isn't connected", target.name)
+            self._logger.info("Discord: holding the stack picture for %s until the MyWorks folder is back", target.name)
+            self._held_photos.append((title, text, target.name, target.started))
             return
-        self._sender.send_photo(
-            f"Stacked: {target.name}",
-            f"{target.summary()}.",
-            lambda: find_stack(directory, target.name, target.started),
-        )
+        self._sender.send_photo(title, text, lambda: find_stack(directory, target.name, target.started))
+
+    def _send_held_photos(self):
+        """Stack pictures held while the folder was away, once it's back."""
+        if not self._held_photos or self._folder.state() != "ok":
+            return
+        held, self._held_photos = self._held_photos, []
+        directory = self._image_dir()
+        for title, text, name, started in held:
+            self._sender.send_photo(title, text, lambda name=name, started=started: find_stack(directory, name, started))
 
     def _watch_the_dark(self, dark, phase, note, now):
         if dark and self._was_dark is not True:
@@ -1061,7 +1168,12 @@ class NightAlerts:
     def _watch_folder(self):
         """Once a night, while imaging, say so if the MyWorks folder isn't connected."""
         state = self._folder.state()
-        if state in ("missing", "empty") and not self._folder_sent:
+        if state not in ("missing", "empty"):
+            self._folder_gone_at = None
+        elif self._folder_gone_at is None:
+            self._folder_gone_at = self._clock()
+        away_long = self._folder_gone_at is not None and self._clock() - self._folder_gone_at >= FOLDER_ALERT_AFTER_S
+        if away_long and not self._folder_sent:
             self._folder_sent = True
             where = self._image_dir()
             how = "isn't there" if state == "missing" else "is empty"

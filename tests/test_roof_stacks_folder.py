@@ -178,7 +178,65 @@ def test_remount_asks_finder_for_the_scope_share_as_guest(tmp_path, monkeypatch)
     roof_alerts.remount_share(
         "/Volumes/EMMC Images/MyWorks", run=lambda args, **kw: calls.append(args), host=lambda: "10.0.0.1"
     )
-    assert calls == [["osascript", "-e", 'mount volume "smb://guest:@10.0.0.1/EMMC%20Images"']]
+    assert calls[-1] == ["osascript", "-e", 'mount volume "smb://guest:@10.0.0.1/EMMC%20Images"']
+
+
+NINA = "/Users/astro/Library/Application Support/NINA Data Sync/seestar-share"
+MOUNTED_BY_NINA = (
+    f"//guest:@10.0.0.1/EMMC%20Images on {NINA} (smbfs, nodev, nosuid, read-only, noowners, mounted by astro)\n"
+    "/dev/disk3s1 on / (apfs, local, journaled)\n"
+)
+
+
+def _mount_output(text):
+    def run(args, **kw):
+        run.calls.append(args)
+        return SimpleNamespace(stdout=text if args == ["/sbin/mount"] else "")
+
+    run.calls = []
+    return run
+
+
+def test_the_share_mounted_by_another_app_is_found_there(tmp_path, monkeypatch):
+    # 2026-12-02: NINA Data Sync mounted the share under its own folder first, and
+    # macOS wouldn't mount it at /Volumes as well: MyWorks looked gone all night.
+    other = tmp_path / "seestar-share"
+    (other / "MyWorks" / "M 42").mkdir(parents=True)
+    # A share name no Mac running the tests has mounted at /Volumes.
+    mounts = MOUNTED_BY_NINA.replace(NINA, str(other)).replace("EMMC%20Images", "Test%20Share%20x9")
+    run = _mount_output(mounts)
+    found = roof_alerts.share_elsewhere("/Volumes/Test Share x9/MyWorks", run=run, host=lambda: "10.0.0.1")
+    assert found == str(other / "MyWorks")
+    assert roof_alerts.share_elsewhere("/Volumes/Test Share x9/MyWorks", run=run, host=lambda: "10.0.0.9") is None
+
+
+def test_mount_lines_name_where_and_whether_read_only():
+    assert roof_alerts.share_mounts("EMMC Images", "10.0.0.1", MOUNTED_BY_NINA) == [(NINA, True)]
+    assert roof_alerts.share_mounts("Other", "10.0.0.1", MOUNTED_BY_NINA) == []
+
+
+def test_remount_lets_go_of_another_apps_mount_first(monkeypatch):
+    monkeypatch.setattr(roof_alerts.sys, "platform", "darwin")
+    run = _mount_output(MOUNTED_BY_NINA)
+    roof_alerts.remount_share("/Volumes/EMMC Images/MyWorks", run=run, host=lambda: "10.0.0.1")
+    assert ["/usr/sbin/diskutil", "unmount", NINA] in run.calls
+    assert run.calls.index(["/usr/sbin/diskutil", "unmount", NINA]) < len(run.calls) - 1  # before mounting
+
+
+def test_the_watch_follows_the_share_where_it_is_mounted():
+    clock, runs = Clock(), Runs()
+    watch = FolderWatch(
+        lambda: "/Volumes/EMMC Images/MyWorks",
+        clock=clock,
+        check=lambda d: "ok" if d == "/elsewhere/MyWorks" else "missing",
+        run=runs,
+        remount=lambda d: False,
+        elsewhere=lambda d: "/elsewhere/MyWorks",
+    )
+    watch.state()
+    runs.finish()
+    assert watch.state() == "ok"
+    assert watch.path() == "/elsewhere/MyWorks"
 
 
 def test_remount_leaves_folders_off_a_share_alone(tmp_path, monkeypatch):
@@ -288,34 +346,55 @@ def _imaging(alerts, night=NIGHT):
 WARNING = "Stacks folder not connected"
 
 
+def _away(alerts, clock, night=NIGHT):
+    """Imaging with the folder away, long enough for it to be reported."""
+    _imaging(alerts, night)
+    clock.t += roof_alerts.FOLDER_ALERT_AFTER_S
+    _imaging(alerts, night)
+
+
 def test_a_missing_folder_warns_once_a_night_while_imaging(tmp_path):
-    folder = Fixed("missing")
-    alerts, sender = _alerts(tmp_path, image_dir=lambda: "/Volumes/EMMC Images/MyWorks", folder=folder)
+    folder, clock = Fixed("missing"), Clock()
+    alerts, sender = _alerts(tmp_path, clock=clock, image_dir=lambda: "/Volumes/EMMC Images/MyWorks", folder=folder)
     _observe(alerts, ScopeState(connected=True), dark=False)
     assert WARNING not in sender.titles()  # not imaging yet
-    _imaging(alerts)
+    _away(alerts, clock)
     _imaging(alerts)  # a second session the same night
     assert sender.titles().count(WARNING) == 1
     text = sender.find(WARNING)[1]
     assert "/Volumes/EMMC Images/MyWorks isn't there" in text
-    _imaging(alerts, night="2026-11-19")
+    _away(alerts, clock, night="2026-11-19")
     assert sender.titles().count(WARNING) == 2
 
 
-def test_an_empty_folder_warns_too(tmp_path):
-    alerts, sender = _alerts(tmp_path, image_dir=lambda: "/share", folder=Fixed("empty"))
+def test_a_folder_away_for_a_moment_isnt_reported(tmp_path):
+    folder, clock = Fixed("missing"), Clock()
+    alerts, sender = _alerts(tmp_path, clock=clock, image_dir=lambda: "/share", folder=folder)
     _imaging(alerts)
+    clock.t += roof_alerts.FOLDER_ALERT_AFTER_S - 60
+    _imaging(alerts)
+    folder.value = "ok"  # mounted again on a later check
+    _imaging(alerts)
+    clock.t += roof_alerts.FOLDER_ALERT_AFTER_S
+    _imaging(alerts)
+    assert WARNING not in sender.titles()
+
+
+def test_an_empty_folder_warns_too(tmp_path):
+    clock = Clock()
+    alerts, sender = _alerts(tmp_path, clock=clock, image_dir=lambda: "/share", folder=Fixed("empty"))
+    _away(alerts, clock)
     assert "/share is empty" in sender.find(WARNING)[1]
 
 
 def test_a_folder_that_comes_back_and_goes_again_warns_again(tmp_path):
-    folder = Fixed("missing")
-    alerts, sender = _alerts(tmp_path, image_dir=lambda: "/share", folder=folder)
-    _imaging(alerts)
+    folder, clock = Fixed("missing"), Clock()
+    alerts, sender = _alerts(tmp_path, clock=clock, image_dir=lambda: "/share", folder=folder)
+    _away(alerts, clock)
     folder.value = "ok"
     _imaging(alerts)
     folder.value = "missing"
-    _imaging(alerts)
+    _away(alerts, clock)
     assert sender.titles().count(WARNING) == 2
 
 
@@ -330,12 +409,17 @@ def test_the_warning_has_its_own_switch_on_the_page():
     assert "stacks_folder" in roof_alerts.KINDS
 
 
-def test_no_stack_picture_is_waited_for_while_the_folder_is_not_connected(tmp_path):
-    alerts, _ = _alerts(tmp_path, image_dir=lambda: "/share", folder=Fixed("missing"))
+def test_a_stack_picture_is_held_while_the_folder_is_away_and_sent_when_back(tmp_path):
+    folder = Fixed("missing")
+    alerts, _ = _alerts(tmp_path, image_dir=lambda: "/share", folder=folder)
     photos = []
     alerts._sender.send_photo = lambda *a: photos.append(a)
     alerts._send_stack_image(SimpleNamespace(name="M 42", frames=10, started=0, summary=lambda: "10 frames"))
     assert photos == []
-    alerts._folder = Fixed("ok")
-    alerts._send_stack_image(SimpleNamespace(name="M 42", frames=10, started=0, summary=lambda: "10 frames"))
-    assert len(photos) == 1
+    alerts._send_held_photos()
+    assert photos == []  # still away
+    folder.value = "ok"
+    alerts._send_held_photos()
+    assert [p[0] for p in photos] == ["Stacked: M 42"]
+    alerts._send_held_photos()
+    assert len(photos) == 1  # sent once

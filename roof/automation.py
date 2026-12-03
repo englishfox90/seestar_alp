@@ -102,11 +102,14 @@ class RoofAutomation:
         night_history=None,
         alerts=None,
         stacks_folder=None,
+        stacks_path=None,
     ):
         self._load_settings = load_settings
         # -> the MyWorks folder's state, checked off this thread (roof.alerts.FolderWatch).
         # None looks at the folder directly.
         self._stacks_folder = stacks_folder
+        # -> where the folder was last found (FolderWatch.path); None: the setting's.
+        self._stacks_path = stacks_path
         self._read_safety = read_safety or (
             lambda s: sentinel.read(s.sentinel_url, s.safety_device)
         )
@@ -1220,7 +1223,7 @@ class RoofAutomation:
         folder = None
         try:
             folder = self._stacks_folder() if self._stacks_folder else None
-            judged = self._session_log.review(s.discord_image_dir, now, folder=folder)
+            judged = self._session_log.review(self._stacks_dir(s), now, folder=folder)
             if judged:
                 self._log(f"judged {judged} framed run(s) by their saved image")
         except Exception as e:
@@ -1231,13 +1234,16 @@ class RoofAutomation:
         """Move unusable runs' stacks out of the share and mirror. Bookkeeping, never fatal."""
         if not s.reject_stacks or not s.discord_image_dir or _target_queue is None:
             return
-        if (folder or roof_alerts.folder_state(s.discord_image_dir)) != "ok":
+        directory = self._stacks_dir(s)
+        if (folder or roof_alerts.folder_state(directory)) != "ok":
             return  # with the share unmounted, nothing can be found or moved
+        if not os.access(directory, os.W_OK):
+            return  # mounted read only by another app; moved once it's writable again
         try:
             from roof import rejects
 
             done = rejects.reject(
-                self._session_log, _target_queue.all(), s.discord_image_dir, s.rejected_dir,
+                self._session_log, _target_queue.all(), directory, s.rejected_dir,
                 s.mirror_dir, s.mirror_rejected_dir, now,
             )
             for item in done:
@@ -1245,6 +1251,14 @@ class RoofAutomation:
                     self._log(f"moved {item['row'].get('name')} {item['row'].get('night')} stack to Rejected: {item['reason']}")
         except Exception as e:
             self._logger.warning("could not move rejected stacks: %s", e)
+
+    def _stacks_dir(self, s) -> str:
+        if self._stacks_path is None:
+            return s.discord_image_dir
+        try:
+            return self._stacks_path() or s.discord_image_dir
+        except Exception:
+            return s.discord_image_dir
 
     def _learn_framing_estimate(self, state):
         # Only while stacking, when the firmware's setting is this target's framing.
@@ -1506,7 +1520,9 @@ def get_automation() -> RoofAutomation:
         global _target_queue
         _target_queue = targets
         stacks_folder = roof_alerts.FolderWatch(
-            lambda: roof_config.load().discord_image_dir, remount=roof_alerts.remount_share
+            lambda: roof_config.load().discord_image_dir,
+            remount=roof_alerts.remount_share,
+            elsewhere=roof_alerts.share_elsewhere,
         )
         alerts = roof_alerts.NightAlerts(
             roof_alerts.DiscordSender(
@@ -1517,7 +1533,7 @@ def get_automation() -> RoofAutomation:
             state_path=os.path.join(base, "roof_alerts.json"),
             logger=logger,
             muted=lambda: roof_config.load().discord_muted,
-            image_dir=lambda: roof_config.load().discord_image_dir,
+            image_dir=stacks_folder.path,
             briefing=lambda night, now, health: night_brief.briefing(night, now, health),
             report=lambda state, now, health: night_brief.morning_report(state, now, health),
             goal_for=lambda name: _goal_text(targets, log, name),
@@ -1532,6 +1548,7 @@ def get_automation() -> RoofAutomation:
             night_history=NightHistory(os.path.join(base, "roof_night_history.json")),
             alerts=alerts,
             stacks_folder=stacks_folder.state,
+            stacks_path=stacks_folder.path,
             framing_estimates=FramingEstimates(os.path.join(base, "roof_framing.json")),
             plan_targets=lambda s, now, exclude=(): planner.write_night_plan(
                 s,

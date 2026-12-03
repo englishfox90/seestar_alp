@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from typing import Callable
 
 from roof import alert_images, planner, schedule_tools, sky_chart
-from roof.alerts import find_stack, health_text
+from roof.alerts import find_stack, health_text, stacks_dir
 from roof.sessions import base_name
 from roof.sun import night_key
 
@@ -58,7 +58,7 @@ def default_sources() -> Sources:
         history=automation_history,
         outlook=lambda s, now: forecast.latest(s, dashboard.site_clock, tz(), now),
         open_chance=lambda s, now: forecast.open_chance(s, tz(), now),
-        image_dir=lambda: roof_config.load().discord_image_dir,
+        image_dir=lambda: stacks_dir(roof_config.load().discord_image_dir),
     )
 
 
