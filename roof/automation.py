@@ -24,7 +24,7 @@ from logging.handlers import RotatingFileHandler
 
 from roof import config as roof_config
 from roof import alerts as roof_alerts
-from roof import focus, night_brief, planner, schedule_tools
+from roof import focus, night_brief, offload, planner, schedule_tools
 from roof import sentinel
 from roof.queue import FramingEstimates, TargetQueue
 from roof.dew import DewMonitor
@@ -1244,7 +1244,7 @@ class RoofAutomation:
 
             done = rejects.reject(
                 self._session_log, _target_queue.all(), directory, s.rejected_dir,
-                s.mirror_dir, s.mirror_rejected_dir, now,
+                s.mirror_dir or (s.offload_dir if s.offload_enabled else ""), s.mirror_rejected_dir, now,
             )
             for item in done:
                 if item["moved"]:
@@ -1447,6 +1447,13 @@ class RoofAutomation:
 
 
 _target_queue = None
+_offloader = None
+
+
+def offloader():
+    """The storage manager, started with the automation."""
+    get_automation()
+    return _offloader
 
 
 def _default_target_altitude(params, lat, lon, when):
@@ -1541,6 +1548,14 @@ def get_automation() -> RoofAutomation:
             folder=stacks_folder,
         )
         focus.focus_log(roof_config.load().device_num).on_finish = alerts.autofocus
+        global _offloader
+        _offloader = offload.Offloader(
+            offload.Manifest(os.path.join(base, "roof_offload.db")),
+            roof_config.load,
+            stacks_folder.path,
+            busy=lambda: offload.busy_from(_instance.status() if _instance else {"phase": "unknown"}),
+            logger=logger,
+        )
         _instance = RoofAutomation(
             state_path=os.path.join(base, "roof_state.json"),
             logger=logger,

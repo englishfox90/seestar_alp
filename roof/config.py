@@ -29,6 +29,10 @@ WRITABLE_KEYS = {
     "briefing_lead_min",
     "battery_alert_pct",
     "storage_alert_gb",
+    "offload_enabled",
+    "offload_dir",
+    "offload_delete",
+    "offload_keep_h",
 }
 
 
@@ -73,6 +77,14 @@ class Settings:
     rejected_dir: str = ""
     mirror_dir: str = ""
     mirror_rejected_dir: str = ""
+    # Storage manager (roof.offload): copy MyWorks off the scope into
+    # offload_dir, check every copy, and with offload_delete clear checked files off
+    # the scope once they are offload_keep_h old (sooner when free space falls below
+    # storage_alert_gb). Off until a folder is chosen on the Automation page.
+    offload_enabled: bool = False
+    offload_dir: str = ""
+    offload_delete: bool = True
+    offload_keep_h: float = 24.0
     # Chance the roof is open on a night no forecast covers, for the Plan page.
     # A starting guess; tune it once the roof record covers a season.
     typical_open_chance: float = 0.5
@@ -140,6 +152,10 @@ def load() -> Settings:
         rejected_dir=os.path.expanduser(str(get("rejected_dir", ""))),
         mirror_dir=os.path.expanduser(str(get("mirror_dir", ""))),
         mirror_rejected_dir=os.path.expanduser(str(get("mirror_rejected_dir", ""))),
+        offload_enabled=get("offload_enabled", False) is True,
+        offload_dir=os.path.expanduser(str(get("offload_dir", ""))),
+        offload_delete=get("offload_delete", True) is not False,
+        offload_keep_h=min(24.0 * 30, max(0.0, _number("offload_keep_h", 24.0))),
         lat=_site()[0],
         lon=_site()[1],
     )

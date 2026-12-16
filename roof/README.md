@@ -88,6 +88,10 @@ discord_image_dir = ""  # the scope's MyWorks folder (e.g. a mounted share): sta
                         # and judging framed mosaics; "" turns both off
 pier_image_url = "http://127.0.0.1:8080/latest"   # PFR Sentinel's pier camera, for Tonight
 pier_status_url = "http://127.0.0.1:8080/status"
+offload_enabled = false # storage manager: copy MyWorks off the scope (Automation page)
+offload_dir = ""        # where the copies go; the Rejected folder is left alone
+offload_delete = true   # clear a file off the scope once its copy reads back with the same SHA-256
+offload_keep_h = 24     # ...and it is this old; below storage_alert_gb free, sooner (never the last hour)
 ```
 
 A new install copies `device/config.toml.example` to `device/config.toml` on first

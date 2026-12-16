@@ -114,6 +114,15 @@ def _describe(reading) -> str:
     return reading.detail
 
 
+def _offload_panel(settings) -> dict:
+    from roof import automation, offload
+
+    try:
+        return offload.panel(settings, automation.offloader().status())
+    except Exception:
+        return offload.panel(settings, {})
+
+
 class RoofPage:
     @staticmethod
     def on_get(req, resp, telescope_id=1):
@@ -133,6 +142,7 @@ class RoofPage:
             config_url=f"/{telescope_id}/config",
             settings=settings,
             alerts=roof_alerts.panel(settings),
+            offload=_offload_panel(settings),
             safety=safety_panel(settings, status),
             status=status,
             polled=False,
@@ -500,6 +510,63 @@ class AlertsLimits(_Action):
         )
 
 
+class OffloadSettings(_Action):
+    """The storage manager: where the scope's images go, and whether they're cleared off it."""
+
+    @staticmethod
+    def act(req):
+        import os
+
+        from roof import automation, offload, rejects
+
+        form = _form(req)
+        folder = os.path.expanduser((form.get("offload_dir") or "").strip())
+        enabled = form.get("enabled") == "true"
+        delete = form.get("delete") == "true"
+        try:
+            keep_h = float(form.get("keep_h", "24"))
+        except (TypeError, ValueError):
+            return "Save failed: enter a number of hours."
+        if not 0 <= keep_h <= 720:
+            return f"Save failed: {keep_h:g} hours is outside 0 to 720."
+        settings = roof_config.load()
+        if enabled:
+            if not settings.discord_image_dir:
+                return "Save failed: set the scope's MyWorks folder first (Roof safety, below)."
+            share = settings.discord_image_dir
+            problem = offload.check_destination(folder, [share, rejects.default_rejected_dir(share)])
+            if problem:
+                return f"Save failed: {problem}."
+        elif folder and not os.path.isdir(folder):
+            return f"Save failed: {folder} isn't a folder on this computer."
+        roof_config.save("offload_dir", folder)
+        roof_config.save("offload_delete", delete)
+        roof_config.save("offload_keep_h", keep_h)
+        roof_config.save("offload_enabled", enabled)
+        automation.offloader().poke()
+        if not enabled:
+            return "Saved: the storage manager is off. Nothing is copied or cleared."
+        if not delete:
+            return f"Saved: the scope's images are copied to {folder} and checked, and left on the scope."
+        return (
+            f"Saved: the scope's images are copied to {folder} and checked, then cleared off the scope "
+            f"{keep_h:g} h after they were written (sooner when it has under {settings.storage_alert_gb:g} GB free)."
+        )
+
+
+class OffloadRun(_Action):
+    """Start a storage manager pass now."""
+
+    @staticmethod
+    def act(req):
+        from roof import automation
+
+        if not roof_config.load().offload_enabled:
+            return "Run failed: turn the storage manager on first."
+        automation.offloader().poke()
+        return "The storage manager is checking the scope's folders now."
+
+
 class DefaultDeviceMiddleware:
     """Send page URLs with no device number to the configured scope, and / to Tonight.
 
@@ -548,6 +615,8 @@ def install(app):
         "roof/safety/sentinel-web": SentinelWeb,
         "roof/mode": RoofMode,
         "roof/site": SiteSettings,
+        "roof/offload": OffloadSettings,
+        "roof/offload/run": OffloadRun,
         **dashboard.PAGES,
         **tonight.PAGES,
         **queue_web.PAGES,
@@ -560,3 +629,6 @@ def install(app):
     app.add_route("/roof/sun", RoofSun())
     focus.listen()
     get_automation().start()
+    from roof import automation
+
+    automation.offloader().start()
