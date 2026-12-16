@@ -1,0 +1,30 @@
+{# The Storage manager's live status; refreshed every few seconds from roof/offload/status. #}
+{% import 'ssc/ui.html' as ui %}
+{% set p = offload.progress if offload.progress is defined else {} %}
+{% if not offload.enabled %}
+<p class="plan-inline__text">Off. Nothing is copied or cleared.</p>
+{% else %}
+{% if p.running %}
+<p class="plan-inline__text"><strong>{{ p.headline|e }}</strong></p>
+{% if p.fraction is not none %}{{ ui.bar((p.fraction * 100)|round(1)) }}{% endif %}
+{% if p.file %}
+<p class="ssc-footnote">{{ p.file|e }}</p>
+{% if p.file_fraction is not none %}{{ ui.bar((p.file_fraction * 100)|round(1)) }}{% endif %}
+{% endif %}
+{% if p.detail %}<p class="ssc-footnote">{{ p.detail|e }}</p>{% endif %}
+{% else %}
+<p class="plan-inline__text">
+  {% if offload.state == "waiting" %}Waiting
+  {% elif offload.state == "error" %}Stopped by an error
+  {% else %}Up to date{% endif %}{% if offload.last_pass %}. Last pass finished {{ offload.last_pass|e }}; the next starts within 15 minutes{% endif %}.
+</p>
+{% endif %}
+{% if p.counts %}<p class="ssc-footnote">{{ p.counts|e }}</p>{% endif %}
+{% if offload.error %}<p class="plan-warning">{{ ui.icon("warning", 16) }}<span>{{ offload.error|e }}</span></p>{% endif %}
+<p class="ssc-footnote">
+  {% if offload.scope_free_gb is not none %}Scope: {{ "%.1f"|format(offload.scope_free_gb) }} GB free. {% endif %}
+  {% if offload.local_free_gb is not none %}Here: {{ "%.0f"|format(offload.local_free_gb) }} GB free. {% endif %}
+  In all: {{ "{:,}".format(offload.copied) }} files copied and checked ({{ "%.1f"|format(offload.copied_gb) }} GB), {{ "{:,}".format(offload.cleared) }} cleared off the scope ({{ "%.1f"|format(offload.cleared_gb) }} GB).
+</p>
+{% if offload.conflicts %}<p class="plan-warning">{{ ui.icon("warning", 16) }}<span>{{ offload.conflicts }} files are already in the folder with different contents, so they stay on the scope. See roof_automation.log.</span></p>{% endif %}
+{% endif %}

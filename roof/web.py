@@ -559,12 +559,23 @@ class OffloadRun(_Action):
 
     @staticmethod
     def act(req):
-        from roof import automation
+        from roof import automation, offload
 
         if not roof_config.load().offload_enabled:
             return "Run failed: turn the storage manager on first."
+        progress = offload.progress(automation.offloader().status())
+        if progress["running"]:
+            return f"A pass is already running: {progress['headline']}. It carries on; there's no need to start another."
         automation.offloader().poke()
-        return "The storage manager is checking the scope's folders now."
+        return "Started a pass. Its progress shows under Storage manager."
+
+
+class OffloadStatus:
+    """The Storage manager's live status, for the page to refresh."""
+
+    @staticmethod
+    def on_get(req, resp, telescope_id=1):
+        _front().render_fragment(req, resp, "partials/roof_offload_status.html", offload=_offload_panel(roof_config.load()))
 
 
 class DefaultDeviceMiddleware:
@@ -617,6 +628,7 @@ def install(app):
         "roof/site": SiteSettings,
         "roof/offload": OffloadSettings,
         "roof/offload/run": OffloadRun,
+        "roof/offload/status": OffloadStatus,
         **dashboard.PAGES,
         **tonight.PAGES,
         **queue_web.PAGES,

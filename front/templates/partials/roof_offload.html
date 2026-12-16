@@ -4,26 +4,12 @@
 <section class="plan-section" id="roof-offload">
   <h2 class="ssc-section">Storage manager</h2>
   <div class="plan-panel">
-    {% if not offload.enabled %}
-    <p class="plan-inline__text">Off. Nothing is copied or cleared.</p>
-    {% else %}
-    <p class="plan-inline__text">
-      {% if offload.state == "copying" %}Working{% if offload.current %}: {{ offload.current|e }}{% endif %}
-      {% elif offload.state == "checking" %}Looking through the scope's folders
-      {% elif offload.state == "waiting" %}Waiting
-      {% elif offload.state == "error" %}Stopped by an error
-      {% else %}Up to date{% endif %}{% if offload.last_pass %}. Last finished pass {{ offload.last_pass|e }}{% endif %}.
-    </p>
-    {% if offload.error %}<p class="plan-warning">{{ ui.icon("warning", 16) }}<span>{{ offload.error|e }}</span></p>{% endif %}
-    <p class="ssc-footnote">
-      {% if offload.scope_free_gb is not none %}Scope: {{ "%.1f"|format(offload.scope_free_gb) }} GB free. {% endif %}
-      {% if offload.local_free_gb is not none %}Here: {{ "%.0f"|format(offload.local_free_gb) }} GB free. {% endif %}
-      Copied and checked {{ offload.copied }} files ({{ "%.1f"|format(offload.copied_gb) }} GB); cleared {{ offload.cleared }} off the scope ({{ "%.1f"|format(offload.cleared_gb) }} GB).
-      {% if offload.run.held %}{{ offload.run.held }} copied files wait on the scope for their hold time or the end of imaging.{% endif %}
-    </p>
-    {% if offload.conflicts %}<p class="plan-warning">{{ ui.icon("warning", 16) }}<span>{{ offload.conflicts }} files are already in the folder with different contents, so they stay on the scope. See roof_automation.log.</span></p>{% endif %}
+    <div id="roof-offload-status" class="plan-stack no-htmx-fx"{% if offload.progress is defined %} hx-get="{{ root_path }}{{ page_root }}/offload/status" hx-trigger="every 5s [!document.hidden]" hx-sync="this:drop" hx-swap="innerHTML"{% endif %}>
+      {% include 'partials/roof_offload_status.html' %}
+    </div>
+    {% if offload.enabled %}
     <form class="plan-inline" method="post" action="{{ root_path }}{{ page_root }}/offload/run">
-      <p class="plan-inline__text">Check the scope's folders now</p>
+      <p class="plan-inline__text">Start a pass now rather than wait for the next one</p>
       {{ ui.button("Run now", "secondary", "submit") }}
     </form>
     {% endif %}

@@ -216,3 +216,55 @@ def test_page_renders_the_section(tmp_path):
         root_path="", page_root="/1/roof",
     )
     assert "Storage manager" in html and 'action="/1/roof/offload"' in html and "Run now" in html
+
+
+def test_a_pass_reports_its_progress(tmp_path, scope):
+    share, dest = scope
+    write(share / "M 42" / "a.fit", b"a" * 3000)
+    write(share / "M 42" / "b.fit", b"b" * 1000)
+    o, _ = make(tmp_path, share, dest)
+    seen = []
+    real = o._copy
+
+    def spy(*args):
+        seen.append(offload.progress(o.status(), now=NOW))
+        return real(*args)
+
+    o._copy = spy
+    o.run_pass()
+    assert seen[0]["running"] and seen[0]["headline"].startswith("File 1 of 2")
+    assert seen[1]["fraction"] == pytest.approx(1.0)
+    run = o.status()["run"]
+    assert run["found"] == 2 and run["done"] == 2 and run["read_bytes"] == 4000
+    done = offload.progress(o.status(), now=NOW)
+    assert not done["running"] and "2 copied" in done["counts"] and "2 cleared off the scope" in done["counts"]
+
+
+def test_progress_in_words():
+    listing = offload.progress({"state": "listing", "run": {"found": 4210}})
+    assert listing["running"] and "4,210 found" in listing["headline"]
+    copying = offload.progress(
+        {"state": "copying", "action": "copying", "current": "M 42/a.fit", "current_size": 100, "current_bytes": 25,
+         "run": {"files": 10, "done": 3, "bytes": 4 * 1024**3, "done_bytes": 1024**3, "listed_at": 0, "read_bytes": 50 * 1024**2}},
+        now=10,
+    )
+    assert copying["headline"] == "File 3 of 10 (1.0 of 4.0 GB)"
+    assert copying["fraction"] == 0.25 and copying["file_fraction"] == 0.25
+    assert copying["file"] == "Copying: M 42/a.fit" and "5.0 MB/s" in copying["detail"]
+    assert not offload.progress({"state": "idle"})["running"]
+
+
+def test_status_fragment_renders_progress(tmp_path):
+    import jinja2
+
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader("front/templates"))
+    s = replace(Settings(), offload_enabled=True, offload_dir="/x")
+    html = env.get_template("partials/roof_offload_status.html").render(
+        offload=offload.panel(s, {"state": "listing", "run": {"found": 12}}))
+    assert "12 found so far" in html
+    html = env.get_template("partials/roof_offload_status.html").render(
+        offload=offload.panel(s, {"state": "copying", "current": "a.fit", "action": "copying", "current_size": 10,
+                                  "current_bytes": 5, "run": {"files": 2, "done": 1, "bytes": 10, "done_bytes": 5}}))
+    assert "File 1 of 2" in html and "ssc-bar__fill" in html and "Copying: a.fit" in html
+    page = env.get_template("partials/roof_offload.html").render(offload=offload.panel(s, {}), root_path="", page_root="/1/roof")
+    assert 'hx-get="/1/roof/offload/status"' in page

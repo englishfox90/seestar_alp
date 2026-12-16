@@ -54,11 +54,13 @@ def _skip(name: str) -> bool:
     return name in SKIP_NAMES or name.startswith("._") or name.endswith(PARTIAL)
 
 
-def sha256_of(path: str) -> str:
+def sha256_of(path: str, progress=None) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
         while chunk := f.read(CHUNK):
             h.update(chunk)
+            if progress:
+                progress(len(chunk))
     return h.hexdigest()
 
 
@@ -193,6 +195,18 @@ class Offloader:
             p = self._status.setdefault("run", {})
             p[key] = p.get(key, 0) + n
 
+    def _step(self, action="", rel="", size=0):
+        """What the pass is doing to which file, for the page."""
+        self._set(action=action, current=rel, current_size=size, current_bytes=0)
+
+    def _progress(self, n, from_scope=False):
+        """n more bytes of the current file read; from_scope counts toward the read speed."""
+        with self._lock:
+            self._status["current_bytes"] = self._status.get("current_bytes", 0) + n
+            if from_scope:
+                p = self._status.setdefault("run", {})
+                p["read_bytes"] = p.get("read_bytes", 0) + n
+
     # ---- a pass -----------------------------------------------------------
 
     def pairs(self, s) -> list[tuple[str, str, str]]:
@@ -206,7 +220,8 @@ class Offloader:
     def run_pass(self):
         s = self._settings()
         started = self._clock()
-        self._set(state="checking", error="", run={"started": started})
+        self._set(state="listing", error="", run={"started": started, "found": 0})
+        self._step()
         pairs = self.pairs(s)
         if not pairs:
             self._set(state="waiting", error="the scope's MyWorks folder or the destination isn't set")
@@ -221,10 +236,15 @@ class Offloader:
         files = []
         for root, src, dest in pairs:
             if os.path.isdir(src):
-                files += [(root, src, dest, *f) for f in self._list(src)]
+                files += [(root, src, dest, *f) for f in self._list(src, lambda: self._count("found"))]
         files.sort(key=lambda f: f[5])  # oldest first: they're the first that may go
-        self._set(state="copying", run={"started": started, "files": len(files)})
+        with self._lock:
+            run = self._status["run"]
+            run.update(listed_at=self._clock(), files=len(files), bytes=sum(f[4] for f in files), done=0, done_bytes=0)
+            self._status["state"] = "copying"
         for root, src, dest, rel, size, mtime in files:
+            self._count("done")
+            self._count("done_bytes", size)
             s = self._settings()
             if not s.offload_enabled:
                 self._set(state="off")
@@ -250,9 +270,11 @@ class Offloader:
                 self._set(error=f"{rel}: {e}"[:200])
                 if getattr(e, "errno", None) == 28:  # this disk is full
                     break
+        self._step("tidying up")
         if s.offload_delete and not self._busy():
             for root, src, _ in pairs:
                 _remove_empty_dirs(src)
+        self._step()
         self._set(state="idle", last_pass=self._clock(), scope_free_gb=self._free_gb(pairs[0][1]))
         p = self.status()["run"]
         if p.get("copied") or p.get("cleared"):
@@ -262,7 +284,7 @@ class Offloader:
             )
 
     @staticmethod
-    def _list(src):
+    def _list(src, found=None):
         """(relative path, size, mtime) of every file under src. A big folder over SMB
         can list a name twice, so names are de-duplicated; any it misses come next pass."""
         seen = {}
@@ -280,6 +302,8 @@ class Offloader:
                 except OSError:
                     continue
                 seen[rel] = (st.st_size, st.st_mtime)
+                if found:
+                    found()
         return [(rel, size, mtime) for rel, (size, mtime) in seen.items()]
 
     def _copy(self, root, src, dest, rel, size, mtime):
@@ -307,7 +331,7 @@ class Offloader:
             raise OSError(28, f"only {free / 1024**3:.1f} GB free here")
         os.makedirs(os.path.dirname(target), exist_ok=True)
         partial = target + PARTIAL
-        self._set(current=rel)
+        self._step("copying", rel, size)
         h, written = hashlib.sha256(), 0
         try:
             with open(source, "rb") as fin, open(partial, "wb") as fout:
@@ -315,6 +339,7 @@ class Offloader:
                     h.update(chunk)
                     fout.write(chunk)
                     written += len(chunk)
+                    self._progress(len(chunk), from_scope=True)
                 fout.flush()
                 os.fsync(fout.fileno())
             st = os.stat(source)
@@ -322,7 +347,8 @@ class Offloader:
                 self._count("changed")
                 return None  # it changed under the copy; try again next pass
             digest = h.hexdigest()
-            if sha256_of(partial) != digest:
+            self._step("checking the copy", rel, size)
+            if sha256_of(partial, self._progress) != digest:
                 raise OSError(f"the copy of {rel} didn't read back the same")
             os.utime(partial, (mtime, mtime))
             if os.path.exists(target):
@@ -331,7 +357,7 @@ class Offloader:
         finally:
             if os.path.exists(partial):
                 os.remove(partial)
-            self._set(current="")
+            self._step()
         record = dict(size=size, mtime=mtime, sha256=digest, dest=target, copied_at=self._clock(), deleted_at=None, conflict=None)
         self._manifest.put(root, rel, **record)
         self._count("copied")
@@ -341,12 +367,14 @@ class Offloader:
     def _adopt(self, root, source, target, rel, size, mtime):
         """A file is already at the target: count it as copied if it has the same bytes."""
         if _size(target) == size:
-            self._set(current=rel)
             try:
-                same = sha256_of(source) == (digest := sha256_of(target))
+                self._step("comparing with the copy already here", rel, size * 2)
+                same = sha256_of(source, lambda n: self._progress(n, from_scope=True)) == (
+                    digest := sha256_of(target, self._progress)
+                )
                 st = os.stat(source)
             finally:
-                self._set(current="")
+                self._step()
             if same and st.st_size == size and st.st_mtime == mtime:
                 record = dict(size=size, mtime=mtime, sha256=digest, dest=target, copied_at=self._clock(), deleted_at=None, conflict=None)
                 self._manifest.put(root, rel, **record)
@@ -370,12 +398,15 @@ class Offloader:
         st = os.stat(source)
         if st.st_size != record["size"] or st.st_mtime != record["mtime"]:
             return  # it changed since the copy; copied again next pass
-        if _size(target) != record["size"] or sha256_of(target) != record["sha256"]:
+        self._step("checking the copy before clearing", rel, record["size"])
+        if _size(target) != record["size"] or sha256_of(target, self._progress) != record["sha256"]:
             self._manifest.put(root, rel, size=st.st_size, mtime=st.st_mtime, sha256=None, dest=target,
                                copied_at=None, deleted_at=None, conflict=None)
             self._log.warning("offload: the copy of %s no longer matches; copying it again", rel)
             return
+        self._step("clearing off the scope", rel)
         os.remove(source)
+        self._step()
         self._manifest.mark_deleted(root, rel, self._clock())
         self._count("cleared")
         self._count("cleared_bytes", record["size"])
@@ -443,6 +474,8 @@ def panel(settings, status: dict) -> dict:
         "floor_gb": settings.storage_alert_gb,
         "state": status.get("state", "off"),
         "current": status.get("current", ""),
+        "action": status.get("action", ""),
+        "progress": progress(status),
         "error": status.get("error", ""),
         "last_pass": time.strftime("%Y-%m-%d %H:%M", time.localtime(status["last_pass"])) if status.get("last_pass") else "",
         "scope_free_gb": status.get("scope_free_gb"),
@@ -454,3 +487,42 @@ def panel(settings, status: dict) -> dict:
         "cleared_gb": totals.get("cleared_bytes", 0) / 1024**3,
         "conflicts": totals.get("conflicts", 0),
     }
+
+
+def _gb(n):
+    return f"{(n or 0) / 1024**3:.1f}"
+
+
+def progress(status: dict, now: float | None = None) -> dict:
+    """The running pass in words and fractions, for the page's progress bars."""
+    now = time.time() if now is None else now
+    run = status.get("run") or {}
+    state = status.get("state", "off")
+    out = {"running": state in ("listing", "copying"), "headline": "", "fraction": None,
+           "detail": "", "file": "", "file_fraction": None, "counts": ""}
+    if state == "listing":
+        out["headline"] = f"Listing the scope's files: {run.get('found', 0):,} found so far"
+        out["detail"] = "Each file is a round trip to the scope, so this takes a few minutes."
+    elif state == "copying":
+        files, done = run.get("files", 0), run.get("done", 0)
+        total, done_bytes = run.get("bytes", 0), run.get("done_bytes", 0)
+        out["headline"] = f"File {done:,} of {files:,} ({_gb(done_bytes)} of {_gb(total)} GB)"
+        out["fraction"] = (done_bytes / total) if total else None
+        listed_at = run.get("listed_at")
+        elapsed = now - listed_at if listed_at is not None else 0
+        read = run.get("read_bytes", 0)
+        if elapsed > 5 and read:
+            out["detail"] = f"Reading from the scope at {read / elapsed / 1024**2:.1f} MB/s"
+        if status.get("current"):
+            size, got = status.get("current_size") or 0, status.get("current_bytes") or 0
+            out["file"] = f"{(status.get('action') or 'working on').capitalize()}: {status['current']}"
+            if size:
+                out["file_fraction"] = min(1.0, got / size)
+        elif status.get("action"):
+            out["file"] = status["action"].capitalize()
+    names = (("copied", "copied"), ("matched", "already here and identical"), ("cleared", "cleared off the scope"),
+             ("held", "copied, waiting to clear"), ("settling", "too new to touch"),
+             ("conflicts", "differ from the copy here"), ("failed", "failed"))
+    counts = [f"{run[k]:,} {label}" for k, label in names if run.get(k)]
+    out["counts"] = ("This pass: " + ", ".join(counts) + ".") if counts else ""
+    return out
