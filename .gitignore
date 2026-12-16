@@ -12,6 +12,7 @@ device/roof_framing.json
 device/roof_night_history.json
 device/roof_alerts.json
 device/roof_state.json
+device/roof_offload.db
 device/discord_webhook.txt
 schedule/target_list_plan.json
 schedule/target_list_plan.times
