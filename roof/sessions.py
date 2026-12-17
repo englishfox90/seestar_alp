@@ -81,10 +81,10 @@ def run_hours(row) -> float:
 
 
 def dropped_share(row) -> float:
-    """Share of a run's frames lost: dropped by the scope, or stacked but failed by the grader."""
+    """Share of a run's frames the scope dropped. Subs the grader failed aren't in it:
+    they only leave the counted hours, so a run's good subs always count."""
     stacked, dropped = row.get("stacked", 0), row.get("dropped") or 0
-    lost = dropped + min(stacked, row.get("subs_rejected") or 0)
-    return lost / (stacked + dropped) if stacked + dropped else 0.0
+    return dropped / (stacked + dropped) if stacked + dropped else 0.0
 
 
 def unusable_reason(target, row, cycle_hours: float | None = None, max_dropped: float = CLOUD_MAX_DROPPED) -> str | None:
@@ -98,8 +98,7 @@ def unusable_reason(target, row, cycle_hours: float | None = None, max_dropped: 
         return None
     frames = row.get("stacked", 0) + (row.get("dropped") or 0)
     if max_dropped and frames >= CLOUD_MIN_FRAMES and dropped_share(row) > max_dropped:
-        lost = "dropped or failed" if row.get("subs_rejected") else "dropped"
-        return f"cloudy, {dropped_share(row):.0%} of frames {lost}"
+        return f"cloudy, {dropped_share(row):.0%} of frames dropped"
     if not target.framed:
         if run_hours(row) < MIN_STACK_HOURS - 1e-9:
             return f"too thin, {run_hours(row) * 60:.0f} min stacked"

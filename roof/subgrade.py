@@ -37,7 +37,7 @@ checked against it and cleared as usual.
 
 Each logged run then gets how many of its subs were graded and failed (``subs_graded``,
 ``subs_rejected``), and its counted time leaves the failed ones out (see
-sessions.run_hours).
+sessions.run_hours). Failed subs never make a whole run unusable: its good ones count.
 """
 
 import hashlib

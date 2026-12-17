@@ -119,13 +119,12 @@ def test_folder_target_matches_the_session_log():
 # ---- counting --------------------------------------------------------------
 
 
-def test_failed_subs_leave_the_counted_hours_and_can_cloud_a_run():
+def test_failed_subs_leave_the_counted_hours_but_never_sink_a_run():
     row = {"stacked": 120, "dropped": 0, "exposure_s": 30.0, "subs_rejected": 20}
     assert good_frames(row) == 100 and run_hours(row) == pytest.approx(100 * 30 / 3600)
     target = Target(id="M 42", name="M 42", ra=5.5, dec=-5.4)
-    cloudy = {**row, "subs_rejected": 60, "wall_s": 3600}
-    assert unusable_reason(target, cloudy) == "cloudy, 50% of frames dropped or failed"
-    assert unusable_reason(target, {**row, "wall_s": 3600}) is None
+    # the good subs of a run that lost many to the grader still count
+    assert unusable_reason(target, {**row, "subs_rejected": 60, "wall_s": 3600}) is None
 
 
 # ---- a pass ----------------------------------------------------------------
