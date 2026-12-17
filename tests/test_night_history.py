@@ -419,6 +419,7 @@ def test_summary_adds_a_targets_runs_and_keeps_only_that_night(tmp_path):
                 "hours_not_counted": 0.0,
                 "stacked": 360,
                 "dropped": 40,
+                "failed": 0,
                 "kept_percent": 90,
                 "goal": {"have_hours": 5.0, "goal_hours": 10, "text": "5.0 of 10 h"},
             }
@@ -426,6 +427,7 @@ def test_summary_adds_a_targets_runs_and_keeps_only_that_night(tmp_path):
         "total_hours": 3.0,
         "total_stacked": 360,
         "total_dropped": 40,
+        "total_failed": 0,
         "kept_percent": 90,
     }
     assert summary["targets"][0]["goal"]["text"] == dashboard.goal_text(target, log)

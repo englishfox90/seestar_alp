@@ -24,7 +24,7 @@ from logging.handlers import RotatingFileHandler
 
 from roof import config as roof_config
 from roof import alerts as roof_alerts
-from roof import focus, night_brief, offload, planner, schedule_tools
+from roof import focus, night_brief, offload, planner, schedule_tools, subgrade
 from roof import sentinel
 from roof.queue import FramingEstimates, TargetQueue
 from roof.dew import DewMonitor
@@ -1448,12 +1448,20 @@ class RoofAutomation:
 
 _target_queue = None
 _offloader = None
+_sub_grader = None
+_sub_grades = None
 
 
 def offloader():
     """The storage manager, started with the automation."""
     get_automation()
     return _offloader
+
+
+def sub_grader():
+    """The sub grader (run by the storage manager after each pass) and its record."""
+    get_automation()
+    return _sub_grader, _sub_grades
 
 
 def _default_target_altitude(params, lat, lon, when):
@@ -1548,13 +1556,17 @@ def get_automation() -> RoofAutomation:
             folder=stacks_folder,
         )
         focus.focus_log(roof_config.load().device_num).on_finish = alerts.autofocus
-        global _offloader
+        global _offloader, _sub_grader, _sub_grades
+        manifest = offload.Manifest(os.path.join(base, "roof_offload.db"))
+        _sub_grades = subgrade.Grades(os.path.join(base, "roof_subs.db"))
+        _sub_grader = subgrade.SubGrader(_sub_grades, roof_config.load, session_log=log, manifest=manifest, logger=logger)
         _offloader = offload.Offloader(
-            offload.Manifest(os.path.join(base, "roof_offload.db")),
+            manifest,
             roof_config.load,
             stacks_folder.path,
             busy=lambda: offload.busy_from(_instance.status() if _instance else {"phase": "unknown"}),
             logger=logger,
+            after_pass=_sub_grader.run,
         )
         _instance = RoofAutomation(
             state_path=os.path.join(base, "roof_state.json"),

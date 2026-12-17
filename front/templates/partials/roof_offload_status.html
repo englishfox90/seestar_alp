@@ -26,5 +26,6 @@
   {% if offload.local_free_gb is not none %}Here: {{ "%.0f"|format(offload.local_free_gb) }} GB free. {% endif %}
   In all: {{ "{:,}".format(offload.copied) }} files copied and checked ({{ "%.1f"|format(offload.copied_gb) }} GB), {{ "{:,}".format(offload.cleared) }} cleared off the scope ({{ "%.1f"|format(offload.cleared_gb) }} GB).
 </p>
+{% if subgrade is defined and subgrade.headline and (subgrade.headline.startswith("Measuring") or subgrade.headline.startswith("Judging")) %}<p class="ssc-footnote">{{ subgrade.headline|e }}</p>{% endif %}
 {% if offload.conflicts %}<p class="plan-warning">{{ ui.icon("warning", 16) }}<span>{{ offload.conflicts }} files are already in the folder with different contents, so they stay on the scope. See roof_automation.log.</span></p>{% endif %}
 {% endif %}

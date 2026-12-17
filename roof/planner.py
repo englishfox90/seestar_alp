@@ -650,7 +650,7 @@ def star_panels(target, log) -> list[str]:
     done = {
         sessions.panel_of(row.get("name")) or ""
         for row in log.rows()
-        if row["target"] == key and sessions.camera_of(row) == "main" and row.get("stacked", 0) >= enough
+        if row["target"] == key and sessions.camera_of(row) == "main" and sessions.good_frames(row) >= enough
     }
     return [p for p in (target.panel_names or [""]) if p not in done]
 

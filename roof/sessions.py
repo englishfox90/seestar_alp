@@ -70,13 +70,21 @@ def counted_camera(target) -> str:
     return "wide" if getattr(target, "camera", "main") == "wide" and not target.framed else "main"
 
 
+def good_frames(row) -> int:
+    """Frames of a run that count: those stacked, less the subs the grader failed
+    (roof.subgrade sets subs_rejected once it has looked at the run's subs)."""
+    return max(0, row.get("stacked", 0) - (row.get("subs_rejected") or 0))
+
+
 def run_hours(row) -> float:
-    return row.get("stacked", 0) * (row.get("exposure_s") or 0) / 3600
+    return good_frames(row) * (row.get("exposure_s") or 0) / 3600
 
 
 def dropped_share(row) -> float:
+    """Share of a run's frames lost: dropped by the scope, or stacked but failed by the grader."""
     stacked, dropped = row.get("stacked", 0), row.get("dropped") or 0
-    return dropped / (stacked + dropped) if stacked + dropped else 0.0
+    lost = dropped + min(stacked, row.get("subs_rejected") or 0)
+    return lost / (stacked + dropped) if stacked + dropped else 0.0
 
 
 def unusable_reason(target, row, cycle_hours: float | None = None, max_dropped: float = CLOUD_MAX_DROPPED) -> str | None:
@@ -90,7 +98,8 @@ def unusable_reason(target, row, cycle_hours: float | None = None, max_dropped: 
         return None
     frames = row.get("stacked", 0) + (row.get("dropped") or 0)
     if max_dropped and frames >= CLOUD_MIN_FRAMES and dropped_share(row) > max_dropped:
-        return f"cloudy, {dropped_share(row):.0%} of frames dropped"
+        lost = "dropped or failed" if row.get("subs_rejected") else "dropped"
+        return f"cloudy, {dropped_share(row):.0%} of frames {lost}"
     if not target.framed:
         if run_hours(row) < MIN_STACK_HOURS - 1e-9:
             return f"too thin, {run_hours(row) * 60:.0f} min stacked"

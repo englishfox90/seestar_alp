@@ -35,6 +35,22 @@ def _keep_roof_automation_off_live_state(tmp_path_factory, monkeypatch):
     # The settings page writes frame-saving choices back into Config; keep that
     # from leaking between tests.
     monkeypatch.setattr(Config, "_dict", copy.deepcopy(Config._dict))
+    # The live config.toml has the storage manager on, over the real share and copy
+    # folder. A test that builds the automation starts its thread, which would copy,
+    # clear and grade real files (on 2026-12-16 it moved 135 real subs). Off for tests;
+    # a test that wants it passes its own settings.
+    roof_section = Config._dict.get("roof")
+    if roof_section is not None:
+        for key, value in (("offload_enabled", False), ("offload_dir", ""), ("subgrade_enabled", False)):
+            roof_section[key] = value
+    # Registering the pages starts the storage manager's thread, and it outlives the
+    # test, reading the real config again once this fixture is undone. Never start it.
+    from roof import offload
+
+    monkeypatch.setattr(offload.Offloader, "start", lambda self: None)
+    monkeypatch.setattr(automation, "_offloader", None, raising=False)
+    monkeypatch.setattr(automation, "_sub_grader", None, raising=False)
+    monkeypatch.setattr(automation, "_sub_grades", None, raising=False)
     monkeypatch.setattr(Config, "init_save_good_frames", Config.init_save_good_frames)
     monkeypatch.setattr(Config, "init_save_all_frames", Config.init_save_all_frames)
     monkeypatch.setattr(automation, "_instance", None)

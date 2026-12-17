@@ -655,3 +655,10 @@ def test_targets_shows_rgb_stars_and_offers_a_framed_copy(rig):
     assert rig.client.simulate_post("/1/targets/stars-copy", headers=FORM, body=f"id={framed.id}").status_code == 302
     html = _get(rig, "/1/targets")
     assert "Veil RGB stars" in html and 'formaction="/1/targets/stars-copy"' not in html
+
+
+def test_automation_shows_sub_quality_and_its_settings(rig):
+    html = _get(rig, "/1/roof")
+    assert ">Sub quality</h2>" in html
+    fields = _form(html, "/1/roof/subgrade")["fields"]
+    assert fields["enabled"]["id"] == "roof-subgrade-enabled" and fields["move"]["id"] == "roof-subgrade-move"

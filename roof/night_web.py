@@ -12,7 +12,7 @@ import falcon
 from roof import config as roof_config
 from roof import dashboard, forecast, site_status
 from roof.automation import get_automation, night_history, session_log, target_queue
-from roof.sessions import _PANEL_SUFFIX, base_name
+from roof.sessions import _PANEL_SUFFIX, base_name, good_frames, run_hours
 from roof.sun import night_key
 
 
@@ -40,7 +40,8 @@ def _not_counted(log, target, row) -> bool:
 def night_summary(night: str, log, targets) -> dict:
     """What a night earned, from the session log alone. {} if it imaged nothing.
 
-    Hours are frames stacked times exposure, as everywhere else in the project.
+    Hours are good frames (stacked, less the subs the grader failed) times exposure,
+    as everywhere else in the project.
     hours_not_counted is the part of hours that doesn't count toward the goal yet,
     and goal is None for a target that isn't on the list.
     """
@@ -59,15 +60,18 @@ def night_summary(night: str, log, targets) -> dict:
                 "hours_not_counted": 0.0,
                 "stacked": 0,
                 "dropped": 0,
+                "failed": 0,
             },
         )
-        hours = row["stacked"] * (row.get("exposure_s") or 0) / 3600
+        hours = run_hours(row)
         entry["hours"] += hours
         if _not_counted(log, target, row):
             entry["hours_not_counted"] += hours
-        entry["stacked"] += row["stacked"]
+        entry["stacked"] += good_frames(row)
+        entry["failed"] += row["stacked"] - good_frames(row)
         entry["dropped"] += row.get("dropped") or 0
     stacked = sum(e["stacked"] for e in earned.values())
+    failed = sum(e["failed"] for e in earned.values())
     dropped = sum(e["dropped"] for e in earned.values())
     total_hours = sum(e["hours"] for e in earned.values())
     return {
@@ -77,7 +81,7 @@ def night_summary(night: str, log, targets) -> dict:
                 **entry,
                 "hours": round(entry["hours"], 2),
                 "hours_not_counted": round(entry["hours_not_counted"], 2),
-                "kept_percent": _kept_percent(entry["stacked"], entry["dropped"]),
+                "kept_percent": _kept_percent(entry["stacked"], entry["dropped"] + entry["failed"]),
                 "goal": _goal(known.get(key), log),
             }
             for key, entry in earned.items()
@@ -85,7 +89,8 @@ def night_summary(night: str, log, targets) -> dict:
         "total_hours": round(total_hours, 2),
         "total_stacked": stacked,
         "total_dropped": dropped,
-        "kept_percent": _kept_percent(stacked, dropped),
+        "total_failed": failed,
+        "kept_percent": _kept_percent(stacked, dropped + failed),
     }
 
 

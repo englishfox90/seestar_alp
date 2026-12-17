@@ -33,6 +33,8 @@ WRITABLE_KEYS = {
     "offload_dir",
     "offload_delete",
     "offload_keep_h",
+    "subgrade_enabled",
+    "subgrade_move",
 }
 
 
@@ -85,6 +87,12 @@ class Settings:
     offload_dir: str = ""
     offload_delete: bool = True
     offload_keep_h: float = 24.0
+    # Sub grader (roof.subgrade): measure each sub copied into offload_dir, and with
+    # subgrade_move move the ones that fail to sub_rejected_dir (default: offload_dir
+    # with " Rejected" on the end). Failed subs don't count toward a target's hours.
+    subgrade_enabled: bool = True
+    subgrade_move: bool = True
+    sub_rejected_dir: str = ""
     # Chance the roof is open on a night no forecast covers, for the Plan page.
     # A starting guess; tune it once the roof record covers a season.
     typical_open_chance: float = 0.5
@@ -156,6 +164,9 @@ def load() -> Settings:
         offload_dir=os.path.expanduser(str(get("offload_dir", ""))),
         offload_delete=get("offload_delete", True) is not False,
         offload_keep_h=min(24.0 * 30, max(0.0, _number("offload_keep_h", 24.0))),
+        subgrade_enabled=get("subgrade_enabled", True) is not False,
+        subgrade_move=get("subgrade_move", True) is not False,
+        sub_rejected_dir=os.path.expanduser(str(get("sub_rejected_dir", ""))),
         lat=_site()[0],
         lon=_site()[1],
     )

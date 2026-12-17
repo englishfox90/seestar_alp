@@ -114,6 +114,16 @@ def _describe(reading) -> str:
     return reading.detail
 
 
+def _subgrade_panel(settings) -> dict:
+    from roof import automation, subgrade
+
+    try:
+        grader, grades = automation.sub_grader()
+        return subgrade.panel(settings, grades, grader.status())
+    except Exception:
+        return subgrade.panel(settings, None, {})
+
+
 def _offload_panel(settings) -> dict:
     from roof import automation, offload
 
@@ -143,6 +153,7 @@ class RoofPage:
             settings=settings,
             alerts=roof_alerts.panel(settings),
             offload=_offload_panel(settings),
+            subgrade=_subgrade_panel(settings),
             safety=safety_panel(settings, status),
             status=status,
             polled=False,
@@ -554,6 +565,27 @@ class OffloadSettings(_Action):
         )
 
 
+class SubgradeSettings(_Action):
+    """The sub grader: whether subs are graded, and whether failed ones are moved out."""
+
+    @staticmethod
+    def act(req):
+        from roof import automation
+
+        form = _form(req)
+        enabled = form.get("enabled") == "true"
+        move = form.get("move") == "true"
+        roof_config.save("subgrade_enabled", enabled)
+        roof_config.save("subgrade_move", move)
+        automation.offloader().poke()
+        if not enabled:
+            return "Saved: subs aren't graded, and every stacked frame counts."
+        where = _subgrade_panel(roof_config.load())["rejected_dir"]
+        if move:
+            return f"Saved: subs are graded after each storage pass, failed ones moved to {where} and left out of the counts."
+        return "Saved: subs are graded and failed ones left out of the counts, but left where they are."
+
+
 class OffloadRun(_Action):
     """Start a storage manager pass now."""
 
@@ -575,7 +607,10 @@ class OffloadStatus:
 
     @staticmethod
     def on_get(req, resp, telescope_id=1):
-        _front().render_fragment(req, resp, "partials/roof_offload_status.html", offload=_offload_panel(roof_config.load()))
+        settings = roof_config.load()
+        _front().render_fragment(
+            req, resp, "partials/roof_offload_status.html", offload=_offload_panel(settings), subgrade=_subgrade_panel(settings)
+        )
 
 
 class DefaultDeviceMiddleware:
@@ -629,6 +664,7 @@ def install(app):
         "roof/offload": OffloadSettings,
         "roof/offload/run": OffloadRun,
         "roof/offload/status": OffloadStatus,
+        "roof/subgrade": SubgradeSettings,
         **dashboard.PAGES,
         **tonight.PAGES,
         **queue_web.PAGES,

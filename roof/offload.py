@@ -119,6 +119,12 @@ class Manifest:
                 (root, rel, *values.values()),
             )
 
+    def relocate(self, old_dest, new_dest):
+        """A copy was moved here (a failed sub, see roof.subgrade): follow it, so the
+        scope's file is still checked against it and cleared, and not copied again."""
+        with self._lock, self._db() as db:
+            db.execute("UPDATE files SET dest=? WHERE dest=?", (new_dest, old_dest))
+
     def mark_deleted(self, root, rel, when):
         with self._lock, self._db() as db:
             db.execute("UPDATE files SET deleted_at=? WHERE root=? AND rel=?", (when, root, rel))
@@ -140,7 +146,7 @@ class Manifest:
 class Offloader:
     """One pass at a time over the scope's folders: copy, check, clear."""
 
-    def __init__(self, manifest: Manifest, settings, folders, busy, free_gb=None, clock=time.time, logger=None):
+    def __init__(self, manifest: Manifest, settings, folders, busy, free_gb=None, clock=time.time, logger=None, after_pass=None):
         self._manifest = manifest
         self._settings = settings  # -> roof.config.Settings
         self._folders = folders  # -> (MyWorks path where it's mounted now, or "")
@@ -148,6 +154,7 @@ class Offloader:
         self._free_gb = free_gb or _disk_free_gb
         self._clock = clock
         self._log = logger or logging.getLogger("roof")
+        self._after_pass = after_pass  # run on this thread after each pass (the sub grader)
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._thread = None
@@ -173,6 +180,11 @@ class Offloader:
             except Exception as e:  # never let the thread die
                 self._log.warning("offload: pass failed: %s", e)
                 self._set(state="error", error=str(e)[:200])
+            if self._after_pass is not None:
+                try:
+                    self._after_pass()
+                except Exception as e:
+                    self._log.warning("offload: after the pass: %s", e)
             self._wake.wait(PASS_EVERY_S)
             self._wake.clear()
 
@@ -316,8 +328,9 @@ class Offloader:
             and record["sha256"]
             and record["size"] == size
             and record["mtime"] == mtime
-            and record["dest"] == target
-            and _size(target) == size
+            and record["dest"]
+            and _size(record["dest"]) == size
+            and (record["dest"] == target or not os.path.exists(target))
         ):
             return record
         if record and record.get("conflict") and record["size"] == size and record["mtime"] == mtime:
