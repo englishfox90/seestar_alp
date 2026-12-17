@@ -281,3 +281,40 @@
     .plan-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ssc-gap); align-items: start; }
     .plan-split__col { display: flex; flex-direction: column; gap: var(--ssc-gap); min-width: 0; }
 }
+
+/* Quality (2026-12-17): the review gate's tabs, filters and cards. */
+#quality.plan-column > * { max-width: 1100px; }
+.quality-tabs { display: flex; flex-wrap: wrap; gap: var(--ssc-space-2); }
+.quality-tab {
+    padding: var(--ssc-space-2) var(--ssc-space-4);
+    border-radius: var(--ssc-radius-control);
+    background: var(--ssc-surface);
+    color: var(--ssc-text-1);
+    text-decoration: none;
+    min-height: var(--ssc-touch);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ssc-space-2);
+}
+.quality-tab[aria-current="page"] { background: var(--ssc-accent-tint); color: var(--ssc-accent); font-weight: var(--ssc-weight-strong); }
+.quality-tab__count { color: var(--ssc-text-2); font-size: var(--ssc-text-footnote); }
+.quality-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--ssc-gap); align-items: end; }
+.quality-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--ssc-gap); }
+.quality-card { display: flex; flex-direction: column; gap: var(--ssc-space-3); padding: var(--ssc-inset); background: var(--ssc-surface); border-radius: var(--ssc-radius-panel); min-width: 0; }
+.quality-card__pictures { display: grid; grid-template-columns: 1fr 1fr; gap: var(--ssc-space-2); align-items: start; }
+.quality-card__pictures img { width: 100%; height: auto; display: block; border-radius: var(--ssc-radius-image); background: var(--ssc-canvas); }
+.quality-card__crop { aspect-ratio: 1; object-fit: cover; image-rendering: pixelated; }
+.quality-card__view { aspect-ratio: 9 / 16; object-fit: cover; }
+.quality-card__body { display: flex; flex-direction: column; gap: var(--ssc-space-2); min-width: 0; }
+.quality-card__title { overflow-wrap: anywhere; }
+.quality-card .plan-actions form { flex: 1; display: flex; }
+.quality-card .plan-actions form .ssc-button { flex: 1; }
+.quality-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--ssc-space-1) var(--ssc-space-3); font-size: var(--ssc-text-footnote); margin: 0; }
+.quality-facts div { display: flex; justify-content: space-between; gap: var(--ssc-space-2); }
+.quality-facts dt { color: var(--ssc-text-2); }
+.quality-facts dd { margin: 0; text-align: right; }
+.quality-facts dd span { color: var(--ssc-text-2); }
+.quality-facts [data-flagged] dt, .quality-facts [data-flagged] dd { color: var(--ssc-red); }
+.ssc-row__tag[data-tag="grade-a"] { background: color-mix(in srgb, var(--ssc-green) 18%, transparent); color: var(--ssc-green); }
+.ssc-row__tag[data-tag="grade-c"] { background: color-mix(in srgb, var(--ssc-orange) 18%, transparent); color: var(--ssc-orange); }
+.ssc-row__tag[data-tag="grade-f"] { background: color-mix(in srgb, var(--ssc-red) 18%, transparent); color: var(--ssc-red); }

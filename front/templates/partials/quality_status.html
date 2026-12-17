@@ -1,0 +1,5 @@
+{# The sub grader's status line on the Quality page; refreshed from quality/status. #}
+{% import 'ssc/ui.html' as ui %}
+<p class="plan-inline__text"><strong>{{ q.headline|e }}</strong></p>
+{% if q.error %}<p class="plan-warning">{{ ui.icon("warning", 16) }}<span>{{ q.error|e }}</span></p>{% endif %}
+<p class="ssc-footnote">In all: {{ "{:,}".format(q.good) }} good, {{ "{:,}".format(q.rejected) }} failed{% if q.pending %}, {{ "{:,}".format(q.pending) }} waiting for the subs after them{% endif %}{% if q.unreadable %}, {{ q.unreadable }} unreadable{% endif %}. Only good subs count toward a target's hours.</p>

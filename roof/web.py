@@ -154,6 +154,7 @@ class RoofPage:
             alerts=roof_alerts.panel(settings),
             offload=_offload_panel(settings),
             subgrade=_subgrade_panel(settings),
+            quality_url=f"/{telescope_id}/quality",
             safety=safety_panel(settings, status),
             status=status,
             polled=False,
@@ -565,27 +566,6 @@ class OffloadSettings(_Action):
         )
 
 
-class SubgradeSettings(_Action):
-    """The sub grader: whether subs are graded, and whether failed ones are moved out."""
-
-    @staticmethod
-    def act(req):
-        from roof import automation
-
-        form = _form(req)
-        enabled = form.get("enabled") == "true"
-        move = form.get("move") == "true"
-        roof_config.save("subgrade_enabled", enabled)
-        roof_config.save("subgrade_move", move)
-        automation.offloader().poke()
-        if not enabled:
-            return "Saved: subs aren't graded, and every stacked frame counts."
-        where = _subgrade_panel(roof_config.load())["rejected_dir"]
-        if move:
-            return f"Saved: subs are graded after each storage pass, failed ones moved to {where} and left out of the counts."
-        return "Saved: subs are graded and failed ones left out of the counts, but left where they are."
-
-
 class OffloadRun(_Action):
     """Start a storage manager pass now."""
 
@@ -637,7 +617,7 @@ class DefaultDeviceMiddleware:
 
 def install(app):
     """Add the routes and start the automation thread."""
-    from roof import night_web, queue_web  # queue_web builds on this module's page helpers
+    from roof import night_web, quality_web, queue_web  # these build on this module's page helpers
 
     app.add_middleware(DefaultDeviceMiddleware(app._router))
     pages = {
@@ -664,11 +644,11 @@ def install(app):
         "roof/offload": OffloadSettings,
         "roof/offload/run": OffloadRun,
         "roof/offload/status": OffloadStatus,
-        "roof/subgrade": SubgradeSettings,
         **dashboard.PAGES,
         **tonight.PAGES,
         **queue_web.PAGES,
         **night_web.PAGES,
+        **quality_web.PAGES,
     }
     for path, resource in pages.items():
         app.add_route(f"/{path}", resource())

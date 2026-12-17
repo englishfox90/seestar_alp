@@ -35,6 +35,13 @@ WRITABLE_KEYS = {
     "offload_keep_h",
     "subgrade_enabled",
     "subgrade_move",
+    "sub_cloud_local",
+    "sub_cloud_ref",
+    "sub_sky_jump",
+    "sub_focus_ref",
+    "sub_focus_local",
+    "sub_max_elongation",
+    "sub_snr_ref",
 }
 
 
@@ -93,6 +100,14 @@ class Settings:
     subgrade_enabled: bool = True
     subgrade_move: bool = True
     sub_rejected_dir: str = ""
+    # The grader's rules (roof.subgrade.Rules); 0 turns a check off.
+    sub_cloud_local: float = 0.5
+    sub_cloud_ref: float = 0.4
+    sub_sky_jump: float = 1.5
+    sub_focus_ref: float = 1.3
+    sub_focus_local: float = 1.2
+    sub_max_elongation: float = 0.62
+    sub_snr_ref: float = 0.5
     # Chance the roof is open on a night no forecast covers, for the Plan page.
     # A starting guess; tune it once the roof record covers a season.
     typical_open_chance: float = 0.5
@@ -167,6 +182,13 @@ def load() -> Settings:
         subgrade_enabled=get("subgrade_enabled", True) is not False,
         subgrade_move=get("subgrade_move", True) is not False,
         sub_rejected_dir=os.path.expanduser(str(get("sub_rejected_dir", ""))),
+        sub_cloud_local=min(1.0, max(0.0, _number("sub_cloud_local", Settings.sub_cloud_local))),
+        sub_cloud_ref=min(1.0, max(0.0, _number("sub_cloud_ref", Settings.sub_cloud_ref))),
+        sub_sky_jump=min(5.0, max(0.0, _number("sub_sky_jump", Settings.sub_sky_jump))),
+        sub_focus_ref=min(3.0, max(0.0, _number("sub_focus_ref", Settings.sub_focus_ref))),
+        sub_focus_local=min(3.0, max(0.0, _number("sub_focus_local", Settings.sub_focus_local))),
+        sub_max_elongation=min(1.0, max(0.0, _number("sub_max_elongation", Settings.sub_max_elongation))),
+        sub_snr_ref=min(1.0, max(0.0, _number("sub_snr_ref", Settings.sub_snr_ref))),
         lat=_site()[0],
         lon=_site()[1],
     )

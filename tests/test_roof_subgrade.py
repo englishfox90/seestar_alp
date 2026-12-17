@@ -232,3 +232,70 @@ def test_storage_manager_does_not_copy_a_moved_sub_again(tmp_path):
     o._clock = lambda: NOW + 30 * HOUR
     o.run_pass()
     assert not sub_path.exists()
+
+
+# ---- rules, review and re-judging --------------------------------------------
+
+
+def test_rules_come_from_settings_and_zero_turns_a_rule_off():
+    s = replace(Settings(), sub_max_elongation=0.0, sub_focus_ref=1.5)
+    rules = subgrade.Rules.from_settings(s)
+    assert rules.max_elongation == 0.0 and rules.focus_ref == 1.5 and rules.cloud_local == 0.5
+    subs = [sub(i) for i in range(30)]
+    subs[10] = sub(10, ecc=0.9)
+    assert judged(subs)["s0010.fit"][0] == "rejected"
+    out = {s["file"]: v for s, v, *_ in subgrade.decide(subs, [], NOW, rules)}
+    assert out["s0010.fit"] == "good"
+
+
+def test_keep_puts_a_failed_sub_back_and_counts_it(tmp_path):
+    dest, folder, log, manifest, grades, grader = grader_setup(tmp_path)
+    grader.run()
+    bad = "Light_M 42_30.0s_IRCUT_0012.fit"
+    assert "Kept" in grader.keep("M 42_sub", bad)
+    assert (folder / bad).exists() and (folder / bad.replace(".fit", "_thn.jpg")).exists()
+    row = grades.get("M 42_sub", bad)
+    assert row["verdict"] == "good" and row["reviewed"] == "kept" and row["moved_to"] is None
+    assert log.rows()[0]["subs_rejected"] == 0
+    assert "kept by hand" in (tmp_path / "Seestar Rejected" / "rejected.log").read_text()
+
+
+def test_fail_by_hand_and_confirm(tmp_path):
+    dest, folder, log, manifest, grades, grader = grader_setup(tmp_path)
+    grader.run()
+    good = "Light_M 42_30.0s_IRCUT_0003.fit"
+    grader.fail("M 42_sub", good)
+    assert not (folder / good).exists()
+    assert grades.get("M 42_sub", good)["reviewed"] == "failed"
+    assert log.rows()[0]["subs_rejected"] == 2
+    assert grader.confirm([("M 42_sub", "Light_M 42_30.0s_IRCUT_0012.fit")]) == 1
+    assert grades.review_counts()["waiting"] == 0
+
+
+def test_preview_and_rejudge_follow_changed_rules_but_leave_hand_calls(tmp_path):
+    dest, folder, log, manifest, grades, grader = grader_setup(tmp_path, bad=(12, 20))
+    grader.run()
+    grader.keep("M 42_sub", "Light_M 42_30.0s_IRCUT_0020.fit")  # a hand call
+    loose = subgrade.Rules(cloud_local=0.1, cloud_ref=0.1)
+    preview = grader.preview(loose)
+    assert preview == {"failed": 0, "newly_failed": 0, "back": 1, "by_reason": {}, "hand": 1}
+    assert (folder / "Light_M 42_30.0s_IRCUT_0012.fit").exists() is False  # a preview moves nothing
+    settings = replace(Settings(), offload_dir=str(dest), sub_cloud_local=0.1, sub_cloud_ref=0.1)
+    grader._settings = lambda: settings
+    done = grader.rejudge()
+    assert done["back"] == 1 and (folder / "Light_M 42_30.0s_IRCUT_0012.fit").exists()
+    assert grades.get("M 42_sub", "Light_M 42_30.0s_IRCUT_0020.fit")["reviewed"] == "kept"
+    assert log.rows()[0]["subs_rejected"] == 0
+    # and back again with the defaults
+    grader._settings = lambda: replace(Settings(), offload_dir=str(dest))
+    assert grader.rejudge()["failed"] == 1
+    assert not (folder / "Light_M 42_30.0s_IRCUT_0012.fit").exists()
+
+
+def test_image_finds_a_subs_picture_wherever_it_is(tmp_path):
+    dest, folder, log, manifest, grades, grader = grader_setup(tmp_path)
+    grader.run()
+    bad, good = "Light_M 42_30.0s_IRCUT_0012.fit", "Light_M 42_30.0s_IRCUT_0003.fit"
+    assert grader.image("M 42_sub", bad).startswith(str(tmp_path / "Seestar Rejected"))
+    assert grader.image("M 42_sub", good, "thumb").endswith("_thn.jpg")
+    assert grader.image("M 42_sub", "../../etc/passwd") is None  # only subs it knows

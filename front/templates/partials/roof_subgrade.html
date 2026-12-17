@@ -1,30 +1,10 @@
-{# Sub quality on the Automation page: every sub the storage manager copies is graded; failed ones are moved out and not counted. #}
+{# Sub quality on the Automation page: a summary only. Rules, review and settings are on the Quality page. #}
 {% import 'ssc/ui.html' as ui %}
-{% import 'ssc/form.html' as form %}
 <section class="plan-section" id="roof-subgrade">
   <h2 class="ssc-section">Sub quality</h2>
   <div class="plan-panel">
     <p class="plan-inline__text"><strong>{{ subgrade.headline|e }}</strong></p>
-    {% if subgrade.error %}<p class="plan-warning">{{ ui.icon("warning", 16) }}<span>{{ subgrade.error|e }}</span></p>{% endif %}
-    <p class="ssc-footnote">In all: {{ "{:,}".format(subgrade.good) }} good, {{ "{:,}".format(subgrade.rejected) }} failed{% if subgrade.pending %}, {{ "{:,}".format(subgrade.pending) }} waiting for the subs after them{% endif %}{% if subgrade.unreadable %}, {{ subgrade.unreadable }} unreadable{% endif %}. Only good subs count toward a target's hours.</p>
-    {% if subgrade.rows %}
-    <div class="plan-rows">
-      {% for r in subgrade.rows %}
-      <div class="ssc-row">
-        <span class="ssc-row__label">{{ r.label|e }}<span class="ssc-row__sub">{{ r.night|e }}{% if r.grade_text %}, grades {{ r.grade_text|e }}{% endif %}{% if r.hfr %}, HFR {{ "%.2f"|format(r.hfr) }}{% endif %}{% if r.reason_text %}. Failed: {{ r.reason_text|e }}{% endif %}</span></span>
-        <span class="ssc-row__value">{{ r.good }} of {{ r.subs }} kept{% if r.pending %}, {{ r.pending }} waiting{% endif %}</span>
-      </div>
-      {% endfor %}
-    </div>
-    <p class="ssc-footnote">The last 7 nights. A sub fails on cloud (stars lost against the subs either side or the target's usual), sky glow, soft focus (HFR well over the usual), trailing (stars drawn out) or low SNR. Good subs are graded A to C on HFR and SNR against the target's usual.</p>
-    {% endif %}
+    <p class="ssc-footnote">{{ "{:,}".format(subgrade.good) }} good, {{ "{:,}".format(subgrade.rejected) }} failed{% if subgrade.waiting %}, {{ "{:,}".format(subgrade.waiting) }} waiting for review{% endif %}. Only good subs count toward a target's hours.</p>
+    <div class="plan-actions">{{ ui.link_action("Open Quality", root_path ~ (quality_url|default("/1/quality"))) }}</div>
   </div>
-
-  <form class="plan-panel" method="post" action="{{ root_path }}{{ page_root }}/subgrade">
-    {{ form.toggle("Grade every sub", "roof-subgrade-enabled", "enabled", checked=subgrade.enabled, attrs='value="true"',
-        help="After each storage manager pass, measure each new sub in the copy folder: stars, HFR, trailing, sky and SNR. Failed subs don't count toward a target.") }}
-    {{ form.toggle("Move failed subs out", "roof-subgrade-move", "move", checked=subgrade.move, attrs='value="true"',
-        help="Into " ~ (subgrade.rejected_dir or "a Rejected folder beside the copy folder") ~ ", with their pictures, and noted in its rejected.log. Moved, never deleted.") }}
-    <div class="plan-actions">{{ ui.button("Save", "secondary", "submit") }}</div>
-  </form>
 </section>

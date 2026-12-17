@@ -657,8 +657,61 @@ def test_targets_shows_rgb_stars_and_offers_a_framed_copy(rig):
     assert "Veil RGB stars" in html and 'formaction="/1/targets/stars-copy"' not in html
 
 
-def test_automation_shows_sub_quality_and_its_settings(rig):
+def test_automation_shows_sub_quality_and_links_to_its_page(rig):
     html = _get(rig, "/1/roof")
-    assert ">Sub quality</h2>" in html
-    fields = _form(html, "/1/roof/subgrade")["fields"]
-    assert fields["enabled"]["id"] == "roof-subgrade-enabled" and fields["move"]["id"] == "roof-subgrade-move"
+    assert ">Sub quality</h2>" in html and 'href="/1/quality"' in html
+
+
+def test_quality_page_has_review_rules_and_settings(rig):
+    html = _get(rig, "/1/quality")
+    assert "<title>Quality - SSC</title>" in html and ">Quality</h1>" in html
+    _no_bootstrap(html)
+    assert "<style" not in html
+    rules = _form(html, "/1/quality/rules")["fields"]
+    assert {"cloud_local", "cloud_ref", "sky_jump", "focus_ref", "focus_local", "max_elongation", "snr_ref"} <= set(rules)
+    settings = _form(html, "/1/quality/settings")["fields"]
+    assert settings["enabled"]["id"] == "quality-enabled" and settings["move"]["id"] == "quality-move"
+
+
+def test_quality_review_shows_a_failed_sub_and_keeps_it(rig, monkeypatch, tmp_path):
+    import os
+
+    from PIL import Image
+
+    from roof import quality_web, subgrade
+
+    dest = tmp_path / "Seestar"
+    folder = dest / "M 42_sub"
+    folder.mkdir(parents=True)
+    numbers = {}
+    for i in range(20):
+        name = f"Light_M 42_{i:03}.fit"
+        (folder / name).write_bytes(b"sub")
+        Image.new("RGB", (400, 700), (i, i, i)).save(folder / name.replace(".fit", ".jpg"))
+        numbers[name] = {"taken": 1_797_000_000.0 + 40 * i, "exposure": 30.0, "wide": 0, "sky": 30.0, "noise": 20.0,
+                         "stars": 200 if i == 7 else 2000, "hfr": 1.6, "ecc": 0.46, "snr": 60.0}  # fmt: skip
+        os.utime(folder / name, (1_797_000_000.0, 1_797_000_000.0))
+    rig.settings = replace(rig.settings, offload_dir=str(dest))
+    grades = subgrade.Grades(str(tmp_path / "subs.db"))
+    grader = subgrade.SubGrader(grades, lambda: rig.settings, measure_fn=lambda p: numbers[os.path.basename(p)], workers=1)
+    grader.run()
+    monkeypatch.setattr(quality_web, "_grader", lambda: (grader, grades))
+
+    html = _get(rig, "/1/quality")
+    assert "Failed for cloud" in html and 'data-flagged="1"' in html
+    keep = _form(html, "/1/quality/keep")["fields"]
+    assert keep["file"]["value"] == "Light_M 42_007.fit"
+    crop = rig.client.simulate_get("/1/quality/image", params={"folder": "M 42_sub", "file": "Light_M 42_007.fit", "kind": "crop"})
+    assert crop.status_code == 200 and crop.headers["content-type"] == "image/jpeg"
+    assert rig.client.simulate_get("/1/quality/image", params={"folder": "M 42_sub", "file": "nope.fit"}).status_code == 404
+
+    body = urlencode({"folder": "M 42_sub", "file": "Light_M 42_007.fit", "back": "tab=waiting&evil=http://x"})
+    result = rig.client.simulate_post("/1/quality/keep", headers=FORM, body=body)
+    assert result.status_code == 302 and result.headers["location"].endswith("/1/quality?tab=waiting")
+    assert (folder / "Light_M 42_007.fit").exists()
+    assert "Nothing to review" in _get(rig, "/1/quality")
+
+    preview = rig.client.simulate_post("/1/quality/rules", headers=FORM, body=urlencode({"do": "preview", "cloud_local": "0.9"}))
+    assert "preview=1" in preview.headers["location"] and "cloud_local=0.9" in preview.headers["location"]
+    html = _get(rig, "/1/quality?preview=1&cloud_local=0.9")
+    assert "With these rules" in html

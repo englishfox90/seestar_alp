@@ -1,0 +1,144 @@
+{% extends 'ssc/shell.html' %}
+{% import 'ssc/ui.html' as ui %}
+{% import 'ssc/form.html' as form %}
+
+{% block title %}Quality{% endblock %}
+
+{% block content %}
+<main class="ssc-page plan-page plan-column" id="quality">
+  <h1 class="ssc-title">Quality</h1>
+
+  {% for message in ((flashed_messages or []) + (messages or []))|unique %}{{ ui.notice("attention" if "failed" in message|lower else "neutral", message) }}{% endfor %}
+
+  <div class="plan-panel">
+    <div id="quality-status" class="plan-stack no-htmx-fx" hx-get="{{ root_path }}{{ page_root }}/status" hx-trigger="every 10s [!document.hidden]" hx-sync="this:drop" hx-swap="innerHTML">
+      {% include 'partials/quality_status.html' %}
+    </div>
+    <p class="ssc-footnote">Every sub the storage manager copies here is measured and judged by the rules below. Failed subs move to <code>{{ q.rejected_dir|e }}</code> (never deleted) and don't count toward a target's hours on Targets and Tonight.</p>
+  </div>
+
+  {# ---- review gate ---- #}
+  <section class="plan-section" id="review">
+    <h2 class="ssc-section">Review</h2>
+    <nav class="quality-tabs" aria-label="Which subs">
+      {% for key, label, count in tabs %}
+      <a class="quality-tab" href="{{ root_path }}{{ page_root }}?{{ filters(tab=key, page='')|e }}#review"{% if key == tab %} aria-current="page"{% endif %}>{{ label|e }} <span class="quality-tab__count">{{ "{:,}".format(count) }}</span></a>
+      {% endfor %}
+    </nav>
+    <form class="quality-filters" method="get" action="{{ root_path }}{{ page_root }}#review">
+      <input type="hidden" name="tab" value="{{ tab|e }}">
+      <div class="ssc-field">
+        <label class="ssc-field__label" for="quality-folder">Target</label>
+        <select class="ssc-input" id="quality-folder" name="folder">
+          <option value="">Every target</option>
+          {% for value, label in folders %}<option value="{{ value|e }}"{% if value == folder %} selected{% endif %}>{{ label|e }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="ssc-field">
+        <label class="ssc-field__label" for="quality-night">Night</label>
+        <select class="ssc-input" id="quality-night" name="night">
+          <option value="">Every night</option>
+          {% for n in nights %}<option value="{{ n|e }}"{% if n == night %} selected{% endif %}>{{ n|e }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="plan-actions">{{ ui.button("Show", "secondary", "submit") }}</div>
+    </form>
+
+    {% if cards %}
+    <p class="ssc-footnote">{{ "{:,}".format(total) }} sub{{ "s" if total != 1 }}{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}. Each shows the whole frame and its middle at full size; tap either for the full picture. Numbers in brackets are the target's usual.</p>
+    {% if tab == "waiting" %}
+    <form class="plan-inline" method="post" action="{{ root_path }}{{ page_root }}/confirm">
+      <input type="hidden" name="back" value="{{ back|e }}">
+      {% for c in cards %}<input type="hidden" name="item" value="{{ c.folder|e }}/{{ c.file|e }}">{% endfor %}
+      <p class="plan-inline__text">Agree with every failure shown, so they leave this list</p>
+      {{ ui.button("Confirm all " ~ cards|length, "secondary", "submit") }}
+    </form>
+    {% endif %}
+    <div class="quality-grid">
+      {% for c in cards %}
+      <article class="quality-card" data-verdict="{{ c.verdict }}">
+        <div class="quality-card__pictures">
+          <a href="{{ root_path }}{{ page_root }}/image?{{ c.q|e }}&amp;kind=full" target="_blank" rel="noopener"><img src="{{ root_path }}{{ page_root }}/image?{{ c.q|e }}&amp;kind=view&amp;v=2" alt="Whole frame" loading="lazy" class="quality-card__view"></a>
+          <a href="{{ root_path }}{{ page_root }}/image?{{ c.q|e }}&amp;kind=full" target="_blank" rel="noopener"><img src="{{ root_path }}{{ page_root }}/image?{{ c.q|e }}&amp;kind=crop&amp;v=2" alt="Middle at full size" loading="lazy" class="quality-card__crop"></a>
+        </div>
+        <div class="quality-card__body">
+          <p class="quality-card__title"><strong>{{ c.label|e }}</strong> <span class="ssc-row__tag" data-tag="grade-{{ c.grade|lower }}">{{ c.grade or "–" }}</span>{% if c.reviewed == "kept" %} <span class="ssc-row__tag">Kept</span>{% elif c.reviewed == "confirmed" %} <span class="ssc-row__tag">Confirmed</span>{% elif c.reviewed == "failed" %} <span class="ssc-row__tag">Failed by hand</span>{% endif %}</p>
+          <p class="ssc-footnote">{{ c.night|e }}, {{ c.time|e }}{% if c.reasons %}. {% if c.verdict == "good" %}Was failed for{% else %}Failed for{% endif %} {{ c.reasons|join(", ")|e }}{% endif %}</p>
+          <dl class="quality-facts">
+            {% for name, value, usual, flagged in c.facts %}
+            <div{% if flagged %} data-flagged="1"{% endif %}><dt>{{ name }}</dt><dd>{{ value }}{% if usual %} <span>({{ usual }})</span>{% endif %}</dd></div>
+            {% endfor %}
+          </dl>
+          <div class="plan-actions">
+            {% if c.verdict == "rejected" %}
+            <form method="post" action="{{ root_path }}{{ page_root }}/keep"><input type="hidden" name="folder" value="{{ c.folder|e }}"><input type="hidden" name="file" value="{{ c.file|e }}"><input type="hidden" name="back" value="{{ back|e }}">{{ ui.button("Keep", "secondary", "submit") }}</form>
+            {% if not c.reviewed %}<form method="post" action="{{ root_path }}{{ page_root }}/confirm"><input type="hidden" name="item" value="{{ c.folder|e }}/{{ c.file|e }}"><input type="hidden" name="back" value="{{ back|e }}">{{ ui.button("Confirm", "secondary", "submit") }}</form>{% endif %}
+            {% else %}
+            <form method="post" action="{{ root_path }}{{ page_root }}/fail"><input type="hidden" name="folder" value="{{ c.folder|e }}"><input type="hidden" name="file" value="{{ c.file|e }}"><input type="hidden" name="back" value="{{ back|e }}">{{ ui.button("Fail", "secondary", "submit") }}</form>
+            {% endif %}
+          </div>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% if pages > 1 %}
+    <div class="plan-actions">
+      {% if page > 1 %}{{ ui.link_action("Newer", root_path ~ page_root ~ "?" ~ filters(page=(page - 1)|string) ~ "#review") }}{% endif %}
+      {% if page < pages %}{{ ui.link_action("Older", root_path ~ page_root ~ "?" ~ filters(page=(page + 1)|string) ~ "#review") }}{% endif %}
+    </div>
+    {% endif %}
+    {% else %}
+    <div class="plan-panel"><p class="plan-inline__text">{% if tab == "waiting" %}Nothing to review: every failed sub has been looked at.{% else %}No subs here.{% endif %}</p></div>
+    {% endif %}
+  </section>
+
+  {# ---- nights ---- #}
+  {% if q.rows %}
+  <section class="plan-section" id="nights">
+    <h2 class="ssc-section">The last 7 nights</h2>
+    <div class="plan-rows">
+      {% for r in q.rows %}
+      <a class="ssc-row ssc-link-row" href="{{ root_path }}{{ page_root }}?{{ filters(tab='failed', folder=r.folder, night=r.night, page='')|e }}#review">
+        <span class="ssc-row__label">{{ r.label|e }}<span class="ssc-row__sub">{{ r.night|e }}{% if r.grade_text %}, grades {{ r.grade_text|e }}{% endif %}{% if r.hfr %}, HFR {{ "%.2f"|format(r.hfr) }}{% endif %}{% if r.reason_text %}. Failed: {{ r.reason_text|e }}{% endif %}</span></span>
+        <span class="ssc-row__value">{{ r.good }} of {{ r.subs }} kept{% if r.pending %}, {{ r.pending }} waiting{% endif %}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {# ---- rules ---- #}
+  <section class="plan-section" id="rules">
+    <h2 class="ssc-section">Rules</h2>
+    <form class="plan-panel" method="post" action="{{ root_path }}{{ page_root }}/rules">
+      <p class="ssc-footnote">A sub is judged against the subs either side of it in its run (what comes and goes: a cloud, a gust) and against the target's usual, the median of its good subs (what lasts: soft focus, haze). Any rule it breaks fails it. 0 turns a rule off. Subs you kept or failed by hand are never judged again.</p>
+      {% for r in rules %}
+      {{ form.field(r.label, "rule-" ~ r.key, r.key, value="%g"|format(r.value), type="number",
+          help=r.text ~ " Default " ~ "%g"|format(r.default) ~ (", saved " ~ "%g"|format(r.saved) if r.value != r.saved else "") ~ ".",
+          attrs='min="' ~ r.min ~ '" max="' ~ r.max ~ '" step="' ~ r.step ~ '" required') }}
+      {% endfor %}
+      {% if preview_problems %}{% for p in preview_problems %}<p class="plan-warning">{{ ui.icon("warning", 16) }}<span>{{ p|e }}</span></p>{% endfor %}{% endif %}
+      {% if preview %}
+      <div class="ssc-notice" data-tone="neutral">{{ ui.icon("info", 20) }}<span><strong>With these rules</strong>, {{ "{:,}".format(preview.failed) }} of the subs graded so far would fail: {{ preview.newly_failed }} that pass now would fail, and {{ preview.back }} that fail now would come back.{% if preview.by_reason %} By reason: {% for k, n in preview.by_reason.items() %}{{ n }} {{ k }}{% if not loop.last %}, {% endif %}{% endfor %}.{% endif %}{% if preview.hand %} {{ preview.hand }} hand-reviewed subs stay as they are.{% endif %}</span></div>
+      {% endif %}
+      <div class="plan-actions">
+        <button class="ssc-button" data-kind="secondary" type="submit" name="do" value="preview">Preview</button>
+        <button class="ssc-button" data-kind="secondary" type="submit" name="do" value="save">Save</button>
+        <button class="ssc-button" data-kind="primary" type="submit" name="do" value="apply">Save &amp; apply to past subs</button>
+      </div>
+      <div class="plan-actions"><button class="ssc-button" data-kind="plain" type="submit" name="do" value="reset" formnovalidate>Back to defaults</button></div>
+    </form>
+  </section>
+
+  <section class="plan-section" id="settings">
+    <h2 class="ssc-section">Settings</h2>
+    <form class="plan-panel" method="post" action="{{ root_path }}{{ page_root }}/settings">
+      {{ form.toggle("Grade every sub", "quality-enabled", "enabled", checked=q.enabled, attrs='value="true"',
+          help="After each storage manager pass, measure each new sub in the copy folder. Off, every stacked frame counts.") }}
+      {{ form.toggle("Move failed subs out", "quality-move", "move", checked=q.move, attrs='value="true"',
+          help="Into " ~ q.rejected_dir ~ ", with their pictures, noted in its rejected.log. Off, they stay put but still don't count.") }}
+      <div class="plan-actions">{{ ui.button("Save", "secondary", "submit") }}</div>
+    </form>
+  </section>
+</main>
+{% endblock %}

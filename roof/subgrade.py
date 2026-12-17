@@ -49,6 +49,7 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 
 SUB_FOLDER = re.compile(r"^(?P<name>.+?)(?:_mosaic)?_sub$")
@@ -64,14 +65,48 @@ DECIDE_AFTER_S = 2 * 3600  # a sub still short of neighbours after this is judge
 MIN_LOCAL = 5  # fewer neighbours than this: judged on the reference alone
 HISTORY_MIN = 50  # good subs needed before the reference is drawn from them alone
 
-CLOUD_STARS_LOCAL = 0.5
-CLOUD_STARS_REF = 0.4
-SKY_JUMP = 1.5
-SKY_JUMP_ADU = 5.0  # and this much brighter, so a nearly black sky's jitter doesn't count
-FOCUS_REF = 1.3
-FOCUS_LOCAL = 1.2
-MAX_ELONGATION = 0.62
-SNR_REF = 0.5
+
+
+@dataclass(frozen=True)
+class Rules:
+    """The thresholds a sub is judged by. Each 0 turns its check off. Set on the
+    Quality page ([roof] sub_* in config.toml); these defaults were fitted to the subs
+    of 2026-12-03 to 12-16."""
+
+    cloud_local: float = 0.5  # cloud: fewer stars than this share of its neighbours'
+    cloud_ref: float = 0.4  # cloud: fewer stars than this share of the target's usual
+    sky_jump: float = 1.5  # sky glow: a background this many times its neighbours' (and 5 ADU more)
+    focus_ref: float = 1.3  # soft focus: HFR this many times the target's usual
+    focus_local: float = 1.2  # soft focus: HFR this many times its neighbours'
+    max_elongation: float = 0.62  # trailing: stars more drawn out than this (round is about 0.46)
+    snr_ref: float = 0.5  # low SNR: under this share of the target's usual
+
+    @classmethod
+    def from_settings(cls, settings) -> "Rules":
+        return cls(**{f.name: getattr(settings, f"sub_{f.name}", f.default) for f in fields(cls)})
+
+
+RULES = Rules()
+SKY_JUMP_ADU = 5.0  # a glow must also be this much brighter, so a nearly black sky's jitter doesn't count
+MAX_ELONGATION = RULES.max_elongation
+
+# For the Quality page: each rule's words and the range it may be set in.
+RULE_INFO = [
+    {"key": "cloud_local", "reason": "cloud", "label": "Cloud, against the subs either side",
+     "text": "Fails a sub with fewer stars than this share of its neighbours' (7 each side).", "min": 0, "max": 1, "step": 0.05},
+    {"key": "cloud_ref", "reason": "cloud", "label": "Cloud, against the target's usual",
+     "text": "Fails a sub with fewer stars than this share of the target's usual. Catches a run clouded throughout.", "min": 0, "max": 1, "step": 0.05},
+    {"key": "sky_jump", "reason": "sky", "label": "Sky glow",
+     "text": "Fails a sub whose background is this many times its neighbours' (and 5 ADU brighter).", "min": 0, "max": 5, "step": 0.1},
+    {"key": "focus_ref", "reason": "focus", "label": "Soft focus, against the target's usual",
+     "text": "Fails a sub whose HFR (star size) is this many times the target's usual. Catches a soft night.", "min": 0, "max": 3, "step": 0.05},
+    {"key": "focus_local", "reason": "focus", "label": "Soft focus, against the subs either side",
+     "text": "Fails a sub whose HFR is this many times its neighbours'. Catches a gust or a burst of bad seeing.", "min": 0, "max": 3, "step": 0.05},
+    {"key": "max_elongation", "reason": "trail", "label": "Trailing",
+     "text": "Fails a sub whose stars are more drawn out than this (0 is round; round stars here read about 0.46).", "min": 0, "max": 1, "step": 0.01},
+    {"key": "snr_ref", "reason": "snr", "label": "Low SNR",
+     "text": "Fails a sub whose typical star SNR is under this share of the target's usual.", "min": 0, "max": 1, "step": 0.05},
+]  # fmt: skip
 
 REASONS = {
     "cloud": "cloud",
@@ -79,6 +114,7 @@ REASONS = {
     "focus": "soft focus",
     "trail": "trailing",
     "snr": "low SNR",
+    "hand": "failed by hand",
 }
 
 
@@ -199,25 +235,27 @@ def reference(subs: list[dict]) -> dict:
     return {k: _median([s.get(k) for s in subs]) for k in ("stars", "hfr", "snr", "sky")}
 
 
-def failures(sub: dict, ref: dict, local: dict | None) -> list[str]:
+def failures(sub: dict, ref: dict, local: dict | None, rules: Rules = RULES) -> list[str]:
     """Why a sub fails, as keys of REASONS; empty when it passes."""
     why = []
     stars, hfr = sub.get("stars") or 0, sub.get("hfr")
-    if (local and local["stars"] and stars < CLOUD_STARS_LOCAL * local["stars"]) or (
-        ref["stars"] and stars < CLOUD_STARS_REF * ref["stars"]
+    if (rules.cloud_local and local and local["stars"] and stars < rules.cloud_local * local["stars"]) or (
+        rules.cloud_ref and ref["stars"] and stars < rules.cloud_ref * ref["stars"]
     ):
         why.append("cloud")
-    if local and local["sky"] is not None and sub.get("sky") is not None:
-        if sub["sky"] > SKY_JUMP * max(local["sky"], 1.0) + SKY_JUMP_ADU:
+    if rules.sky_jump and local and local["sky"] is not None and sub.get("sky") is not None:
+        if sub["sky"] > rules.sky_jump * max(local["sky"], 1.0) + SKY_JUMP_ADU:
             why.append("sky")
     if hfr is None:
         if "cloud" not in why:
             why.append("cloud")  # no stars at all to measure
-    elif (ref["hfr"] and hfr > FOCUS_REF * ref["hfr"]) or (local and local["hfr"] and hfr > FOCUS_LOCAL * local["hfr"]):
+    elif (rules.focus_ref and ref["hfr"] and hfr > rules.focus_ref * ref["hfr"]) or (
+        rules.focus_local and local and local["hfr"] and hfr > rules.focus_local * local["hfr"]
+    ):
         why.append("focus")
-    if (sub.get("ecc") or 0) > MAX_ELONGATION:
+    if rules.max_elongation and (sub.get("ecc") or 0) > rules.max_elongation:
         why.append("trail")
-    if ref["snr"] and (sub.get("snr") or 0) < SNR_REF * ref["snr"]:
+    if rules.snr_ref and ref["snr"] and (sub.get("snr") or 0) < rules.snr_ref * ref["snr"]:
         why.append("snr")
     return why
 
@@ -245,7 +283,7 @@ def _segments(subs: list[dict]) -> list[list[dict]]:
     return out
 
 
-def decide(subs: list[dict], history: list[dict], now: float) -> list[tuple[dict, str, list[str], str, int]]:
+def decide(subs: list[dict], history: list[dict], now: float, rules: Rules = RULES) -> list[tuple[dict, str, list[str], str, int]]:
     """Judge the pending subs of one folder and camera.
 
     ``subs`` is every measured sub of it (pending or not), ``history`` its good ones.
@@ -262,7 +300,7 @@ def decide(subs: list[dict], history: list[dict], now: float) -> list[tuple[dict
                 continue  # wait for the subs after it
             near = segment[max(0, i - LOCAL_SPAN) : i] + segment[i + 1 : i + 1 + LOCAL_SPAN]
             local = reference(near) if len(near) >= MIN_LOCAL else None
-            why = failures(sub, ref, local)
+            why = failures(sub, ref, local, rules)
             if why:
                 out.append((sub, "rejected", why, "F", 0))
             else:
@@ -286,6 +324,16 @@ def companions(fit_path: str) -> list[str]:
     """A sub and the pictures the scope saves beside it, those that exist."""
     stem = fit_path[: -len(".fit")] if fit_path.endswith(".fit") else os.path.splitext(fit_path)[0]
     return [p for p in (fit_path, f"{stem}.jpg", f"{stem}_thn.jpg") if os.path.exists(p)]
+
+
+def night_of(taken: float) -> str:
+    """The night a sub belongs to, by the evening's date here."""
+    return time.strftime("%Y-%m-%d", time.localtime((taken or 0) - 12 * 3600))
+
+
+def label_of(folder: str) -> str:
+    m = SUB_FOLDER.match(folder)
+    return m.group("name") if m else folder
 
 
 def default_rejected_dir(offload_dir: str) -> str:
@@ -325,6 +373,12 @@ class Grades:
                     PRIMARY KEY (folder, file))"""
             )
             db.execute("CREATE INDEX IF NOT EXISTS subs_taken ON subs (folder, taken)")
+            have = {r[1] for r in db.execute("PRAGMA table_info(subs)")}
+            # A person's call on the Quality page: 'confirmed' (failed, rightly), 'kept'
+            # (failed, put back) or 'failed' (failed by hand). Never undone by the rules.
+            for col, kind in (("reviewed", "TEXT"), ("reviewed_at", "REAL")):
+                if col not in have:
+                    db.execute(f"ALTER TABLE subs ADD COLUMN {col} {kind}")
 
     def _db(self):
         db = sqlite3.connect(self._path, timeout=30)
@@ -386,7 +440,7 @@ class Grades:
             rows = [dict(r) for r in db.execute("SELECT * FROM subs WHERE taken >= ? ORDER BY folder, taken", (since,))]
         groups = {}
         for r in rows:
-            night = time.strftime("%Y-%m-%d", time.localtime(r["taken"] - 12 * 3600))
+            night = night_of(r["taken"])
             g = groups.setdefault((r["folder"], night), {"folder": r["folder"], "night": night, "subs": 0, "good": 0,
                                                           "rejected": 0, "pending": 0, "grades": {}, "reasons": {}, "hfr": []})
             g["subs"] += 1
@@ -410,6 +464,48 @@ class Grades:
         with self._lock, self._db() as db:
             return {r[0]: r[1] for r in db.execute("SELECT verdict, COUNT(*) FROM subs GROUP BY verdict")}
 
+    def get(self, folder, file) -> dict | None:
+        with self._lock, self._db() as db:
+            row = db.execute("SELECT * FROM subs WHERE folder=? AND file=?", (folder, file)).fetchone()
+            return dict(row) if row else None
+
+    def all(self) -> list[dict]:
+        with self._lock, self._db() as db:
+            return [dict(r) for r in db.execute("SELECT * FROM subs ORDER BY folder, taken")]
+
+    def review_counts(self) -> dict:
+        with self._lock, self._db() as db:
+            row = db.execute(
+                """SELECT
+                    COUNT(*) FILTER (WHERE verdict='rejected' AND reviewed IS NULL) AS waiting,
+                    COUNT(*) FILTER (WHERE verdict='rejected') AS failed,
+                    COUNT(*) FILTER (WHERE reviewed='kept') AS kept,
+                    COUNT(*) FILTER (WHERE verdict='good' AND grade='C' AND reviewed IS NULL) AS borderline
+                FROM subs"""
+            ).fetchone()
+            return dict(row)
+
+    def review_list(self, kind: str, folder: str = "", night: str = "", limit: int = 48, offset: int = 0):
+        """Subs for the review gate, newest first, and how many there are in all.
+
+        kind: 'waiting' (failed, not yet looked at), 'failed', 'kept' (put back by hand)
+        or 'borderline' (passed with a C)."""
+        where = {
+            "waiting": "verdict='rejected' AND reviewed IS NULL",
+            "failed": "verdict='rejected'",
+            "kept": "reviewed='kept'",
+            "borderline": "verdict='good' AND grade='C' AND reviewed IS NULL",
+        }.get(kind, "verdict='rejected' AND reviewed IS NULL")
+        args = []
+        if folder:
+            where += " AND folder=?"
+            args.append(folder)
+        with self._lock, self._db() as db:
+            rows = [dict(r) for r in db.execute(f"SELECT * FROM subs WHERE {where} ORDER BY taken DESC", args)]
+        if night:
+            rows = [r for r in rows if night_of(r["taken"]) == night]
+        return rows[offset : offset + limit], len(rows)
+
 
 # ---- the grader --------------------------------------------------------------
 
@@ -428,6 +524,7 @@ class SubGrader:
         self._workers = workers
         self._measure = measure_fn or measure
         self._lock = threading.Lock()
+        self._run_lock = threading.Lock()  # one pass, re-judge or review action at a time
         self._status = {"state": "off", "measured": 0, "to_measure": 0, "rejected": 0, "last_pass": None, "error": ""}
 
     def status(self) -> dict:
@@ -443,8 +540,16 @@ class SubGrader:
         with self._lock:
             self._status.update(values)
 
+    def _roots(self, s):
+        root = os.path.expanduser(s.offload_dir or "")
+        return root, os.path.expanduser(s.sub_rejected_dir or "") or default_rejected_dir(root)
+
     def run(self) -> dict:
         """Measure new subs, judge them, move the failures, count them against their runs."""
+        with self._run_lock:
+            return self._run()
+
+    def _run(self) -> dict:
         s = self._settings()
         root = os.path.expanduser(s.offload_dir or "")
         if not s.subgrade_enabled or not root or not os.path.isdir(root):
@@ -458,7 +563,7 @@ class SubGrader:
             self._set(to_measure=len(new))
             self._measure_all(root, new, done)
             self._set(state="judging")
-            self._judge(root, rejected_root, s.subgrade_move, done)
+            self._judge(root, rejected_root, s.subgrade_move, done, Rules.from_settings(s))
             self._count_runs()
         except Exception as e:
             self._log.warning("subgrade: pass failed: %s", e)
@@ -525,14 +630,14 @@ class SubGrader:
                 with self._lock:
                     self._status["measured"] += 1
 
-    def _judge(self, root, rejected_root, move, done):
+    def _judge(self, root, rejected_root, move, done, rules=RULES):
         now = self._clock()
         for folder in self._grades.folders_pending():
             subs = self._grades.folder(folder)
             for wide in sorted({s["wide"] or 0 for s in subs}):
                 mine = [s for s in subs if (s["wide"] or 0) == wide and s["taken"] is not None]
                 history = [s for s in mine if s["verdict"] == "good"]
-                for sub, verdict, why, grade, score in decide(mine, history, now):
+                for sub, verdict, why, grade, score in decide(mine, history, now, rules):
                     values = dict(verdict=verdict, grade=grade, score=score, reasons=",".join(why), decided_at=now)
                     if verdict == "rejected":
                         done["rejected"] += 1
@@ -567,10 +672,173 @@ class SubGrader:
         stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(now))
         try:
             with open(os.path.join(rejected_root, LOG_NAME), "a") as f:
-                f.write(f"{stamp}  {folder}/{file}  {', '.join(REASONS[w] for w in why)}\n")
+                f.write(f"{stamp}  {folder}/{file}  {', '.join(REASONS.get(w, w) for w in why)}\n")
         except OSError:
             pass
         return {"moved_to": moved, "sha256": digest} if moved else {}
+
+    def _note(self, rejected_root, line):
+        stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(self._clock()))
+        try:
+            os.makedirs(rejected_root, exist_ok=True)
+            with open(os.path.join(rejected_root, LOG_NAME), "a") as f:
+                f.write(f"{stamp}  {line}\n")
+        except OSError:
+            pass
+
+    def _restore(self, root, folder, row) -> bool:
+        """Move a failed sub and its pictures back into the folder. False if it can't."""
+        moved = row.get("moved_to")
+        if not moved:
+            return os.path.exists(os.path.join(root, folder, row["file"]))
+        if not os.path.exists(moved):
+            return os.path.exists(os.path.join(root, folder, row["file"]))
+        dest_dir = os.path.join(root, folder)
+        os.makedirs(dest_dir, exist_ok=True)
+        for path in companions(moved):
+            dest = os.path.join(dest_dir, os.path.basename(path))
+            if os.path.exists(dest):
+                continue  # already back (copied in again); never overwrite
+            shutil.move(path, dest)
+            if self._manifest is not None:
+                try:
+                    self._manifest.relocate(path, dest)
+                except Exception as e:
+                    self._log.warning("subgrade: could not update the storage record for %s: %s", path, e)
+        return True
+
+    def _reference(self, folder, wide) -> dict:
+        subs = [s for s in self._grades.folder(folder) if (s["wide"] or 0) == (wide or 0) and s["verdict"] != "unreadable"]
+        good = [s for s in subs if s["verdict"] == "good"]
+        return reference(good if len(good) >= HISTORY_MIN else subs)
+
+    def keep(self, folder, file) -> str:
+        """Put a failed sub back: it counts, and the rules never fail it again."""
+        with self._run_lock:
+            row = self._grades.get(folder, file)
+            if row is None or row["verdict"] != "rejected":
+                return f"{file} isn't a failed sub."
+            root, rejected_root = self._roots(self._settings())
+            if not self._restore(root, folder, row):
+                return f"{file} isn't in {rejected_root} any more, so it can't be put back."
+            grade, score = letter(row, self._reference(folder, row["wide"]))
+            self._grades.set(folder, file, verdict="good", grade=grade, score=score, moved_to=None,
+                             reviewed="kept", reviewed_at=self._clock())  # fmt: skip
+            self._note(rejected_root, f"{folder}/{file}  kept by hand (was {', '.join(REASONS.get(w, w) for w in (row['reasons'] or '').split(',') if w)})")
+            self._count_runs()
+            return f"Kept {file}: it's back in {folder} and counts."
+
+    def fail(self, folder, file) -> str:
+        """Fail a sub the rules passed."""
+        with self._run_lock:
+            row = self._grades.get(folder, file)
+            if row is None or row["verdict"] != "good":
+                return f"{file} isn't a passed sub."
+            s = self._settings()
+            root, rejected_root = self._roots(s)
+            values = dict(verdict="rejected", grade="F", score=0, reasons="hand", reviewed="failed", reviewed_at=self._clock())
+            if s.subgrade_move:
+                values.update(self._move(root, rejected_root, folder, file, ["hand"], self._clock()))
+            self._grades.set(folder, file, **values)
+            self._count_runs()
+            return f"Failed {file}" + (f" and moved it to {rejected_root}." if values.get("moved_to") else ".")
+
+    def confirm(self, items) -> int:
+        """Mark failed subs as looked at and rightly failed. Returns how many."""
+        n = 0
+        with self._run_lock:
+            for folder, file in items:
+                row = self._grades.get(folder, file)
+                if row and row["verdict"] == "rejected" and not row.get("reviewed"):
+                    self._grades.set(folder, file, reviewed="confirmed", reviewed_at=self._clock())
+                    n += 1
+        return n
+
+    def _rejudged(self, rules: Rules) -> list[tuple[dict, str, list[str], str, int]]:
+        """Every decided sub not reviewed by hand, judged again with these rules."""
+        out = []
+        subs = [s for s in self._grades.all() if s["verdict"] != "unreadable" and s["taken"] is not None]
+        groups = {}
+        for s in subs:
+            groups.setdefault((s["folder"], s["wide"] or 0), []).append(s)
+        for mine in groups.values():
+            again = []
+            for s in mine:
+                s = dict(s, was=s["verdict"])
+                # Only decided subs not reviewed by hand are judged; the rest stay as they are.
+                s["verdict"] = "pending" if s["was"] in ("good", "rejected") and not s.get("reviewed") else "wait"
+                again.append(s)
+            out += decide(again, [], float("inf"), rules)
+        return out
+
+    def preview(self, rules: Rules) -> dict:
+        """What these rules would do to the subs graded so far, without doing it."""
+        newly_failed, back, failed, by_reason = [], [], 0, {}
+        for sub, verdict, why, _, _ in self._rejudged(rules):
+            if verdict == "rejected":
+                failed += 1
+                for w in why:
+                    by_reason[w] = by_reason.get(w, 0) + 1
+                if sub["was"] == "good":
+                    newly_failed.append(sub)
+            elif sub["was"] == "rejected":
+                back.append(sub)
+        hand = sum(1 for s in self._grades.all() if s.get("reviewed") in ("kept", "failed"))
+        return {
+            "failed": failed,
+            "newly_failed": len(newly_failed),
+            "back": len(back),
+            "by_reason": {REASONS[k]: n for k, n in sorted(by_reason.items(), key=lambda kv: -kv[1])},
+            "hand": hand,
+        }
+
+    def rejudge(self) -> dict:
+        """Judge every graded sub again with the rules as saved, moving subs either way."""
+        with self._run_lock:
+            s = self._settings()
+            root, rejected_root = self._roots(s)
+            rules = Rules.from_settings(s)
+            self._set(state="judging")
+            done = {"failed": 0, "back": 0, "unchanged": 0}
+            now = self._clock()
+            try:
+                for sub, verdict, why, grade, score in self._rejudged(rules):
+                    folder, file = sub["folder"], sub["file"]
+                    values = dict(verdict=verdict, grade=grade, score=score, reasons=",".join(why), decided_at=now)
+                    if verdict == "rejected" and sub["was"] == "good":
+                        if s.subgrade_move:
+                            values.update(self._move(root, rejected_root, folder, file, why, now))
+                        done["failed"] += 1
+                    elif verdict == "rejected" and s.subgrade_move and not sub.get("moved_to"):
+                        values.update(self._move(root, rejected_root, folder, file, why, now))
+                    elif verdict == "good" and sub["was"] == "rejected":
+                        if not self._restore(root, folder, sub):
+                            continue  # its file is gone; leave it failed
+                        values["moved_to"] = None
+                        self._note(rejected_root, f"{folder}/{file}  passes the rules as changed")
+                        done["back"] += 1
+                    else:
+                        done["unchanged"] += 1
+                    self._grades.set(folder, file, **values)
+                self._count_runs()
+            except Exception as e:
+                self._log.warning("subgrade: re-judging failed: %s", e)
+                self._set(state="error", error=str(e)[:200])
+                return done
+            self._set(state="idle", last_pass=self._clock())
+            self._log.info("subgrade: re-judged with changed rules: %d newly failed, %d back", done["failed"], done["back"])
+            return done
+
+    def image(self, folder, file, kind="view"):
+        """A sub's saved picture (the scope's .jpg, or its thumbnail), wherever it is now."""
+        row = self._grades.get(folder, file)
+        if row is None:
+            return None
+        root, _ = self._roots(self._settings())
+        fit = row.get("moved_to") if row.get("moved_to") and os.path.exists(row["moved_to"]) else os.path.join(root, folder, file)
+        stem = fit[: -len(".fit")]
+        path = f"{stem}_thn.jpg" if kind == "thumb" else f"{stem}.jpg"
+        return path if os.path.exists(path) else None
 
     def _count_runs(self):
         """Note on each logged run how many of its subs were graded, and failed."""
@@ -598,7 +866,7 @@ class SubGrader:
 
 
 def panel(settings, grades: Grades | None, status: dict, nights: int = 7, now: float | None = None) -> dict:
-    """What the Automation page's Sub quality section shows."""
+    """What the Quality page (and the Automation page's summary) shows of the grader."""
     now = time.time() if now is None else now
     rows = []
     if grades is not None:
@@ -611,6 +879,12 @@ def panel(settings, grades: Grades | None, status: dict, nights: int = 7, now: f
         r["reason_text"] = ", ".join(f"{n} {REASONS.get(k, k)}" for k, n in sorted(r["reasons"].items(), key=lambda kv: -kv[1]))
         r["grade_text"] = " ".join(f"{g}:{r['grades'][g]}" for g in "ABC" if r["grades"].get(g))
     totals = status.get("totals") or {}
+    waiting = 0
+    if grades is not None:
+        try:
+            waiting = grades.review_counts().get("waiting", 0)
+        except Exception:
+            pass
     state = status.get("state", "off")
     if state == "measuring" and status.get("to_measure"):
         headline = f"Measuring subs: {status.get('measured', 0):,} of {status['to_measure']:,}"
@@ -634,5 +908,6 @@ def panel(settings, grades: Grades | None, status: dict, nights: int = 7, now: f
         "rejected": totals.get("rejected", 0),
         "pending": totals.get("pending", 0),
         "unreadable": totals.get("unreadable", 0),
+        "waiting": waiting,
         "rows": rows,
     }
