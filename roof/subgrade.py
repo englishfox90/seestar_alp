@@ -606,6 +606,11 @@ class SubGrader:
             if os.path.getsize(path) == size and digest and _sha256(path) == digest:
                 for p in companions(path):
                     os.remove(p)
+                    # The storage manager may have been the one to copy it back: point its
+                    # record at the moved copy again, or it copies it in every pass.
+                    kept = os.path.join(os.path.dirname(moved_to), os.path.basename(p))
+                    if self._manifest is not None and os.path.exists(kept):
+                        self._manifest.relocate(p, kept)
                 done["duplicates"] += 1
         except OSError as e:
             self._log.warning("subgrade: could not remove the copy of failed %s: %s", path, e)

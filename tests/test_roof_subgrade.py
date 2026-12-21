@@ -194,8 +194,12 @@ def test_a_failed_sub_copied_back_in_is_removed(tmp_path):
     bad = "Light_M 42_30.0s_IRCUT_0012.fit"
     (folder / bad).write_bytes(b"sub 12")  # another copier brings it back
     os.utime(folder / bad, (NOW - HOUR, NOW - HOUR))
+    manifest.put("share", f"{folder.name}/{bad}", size=6, mtime=NOW - HOUR, sha256="x", dest=str(folder / bad))
     assert grader.run()["duplicates"] == 1
     assert not (folder / bad).exists()
+    # the storage manager's record follows the kept copy again, so it isn't copied back
+    record = manifest.get("share", f"{folder.name}/{bad}")
+    assert record["dest"] == grades.get(folder.name, bad)["moved_to"]
 
 
 def test_off_or_not_moving(tmp_path):
